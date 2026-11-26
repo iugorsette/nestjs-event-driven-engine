@@ -1,6 +1,6 @@
 # Rate limiting distribuído
 
-**Estado: versão inicial implementada.** `@nestjs/throttler` usa storage Redis atômico compartilhado; autenticação Bearer protege a ingestão e falhas do Redis bloqueiam a requisição (`503`).
+**Estado: implementado.** `@nestjs/throttler` usa storage Redis atômico compartilhado; o IP encaminhado só é confiável para proxies declarados em `TRUSTED_PROXY_CIDRS`. A autenticação aceita a chave atual e uma chave anterior durante a rotação gradual.
 
 ## Objetivo
 
@@ -10,7 +10,9 @@ Reduzir brute force e abuso acidental/malicioso com contadores compartilhados en
 
 O guard global aplica 120 requisições/minuto por IP às rotas HTTP, exceto `GET /health`. `POST /events` substitui esse limite por 30 requisições/minuto e bloqueia por 60 segundos quando excedido. As respostas incluem `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` e `Retry-After` quando bloqueadas. A contagem fica em janela fixa implementada por script Lua atômico; as chaves Redis contêm hash do tracker, não o IP em texto claro. O limite é por IP mesmo após autenticação, como defesa contra brute force e abuso de credenciais.
 
-O storage falha fechado: indisponibilidade ou erro Redis retorna `503` em vez de aceitar chamadas sem contagem. O módulo espera o cliente Redis atingir `ready` durante o startup; se isso não ocorrer em cinco segundos, a inicialização falha. No encerramento, a conexão do limiter é desconectada para não prender o shutdown. Para várias réplicas, Redis mantém uma fonte compartilhada de contagem. A chave Bearer ainda é única e não representa uma identidade com quota individual.
+Por padrão, não há proxies confiáveis e Express usa o IP do socket. Configure `TRUSTED_PROXY_CIDRS` com endereços/CIDRs exatos da infraestrutura de proxy para que Express derive `req.ip` da cadeia `X-Forwarded-For`. A borda deve remover ou sobrescrever esse header recebido do cliente, e a aplicação não deve ser acessível por uma rota que contorne a borda. CIDRs universais não são seguros.
+
+O storage falha fechado: indisponibilidade ou erro Redis retorna `503` em vez de aceitar chamadas sem contagem. O módulo espera o cliente Redis atingir `ready` durante o startup; se isso não ocorrer em cinco segundos, a inicialização falha. No encerramento, a conexão do limiter é desconectada para não prender o shutdown. Para várias réplicas, Redis mantém uma fonte compartilhada de contagem. As chaves Bearer são compartilhadas pelos produtores; não representam identidade individual nem quota por produtor.
 
 ## Decisão: script Lua e adapter do storage
 
@@ -37,8 +39,8 @@ Neste portfólio, mantivemos o adapter próprio por dois motivos limitados: estu
 ## Decisões em aberto
 
 - Avaliar janela deslizante/token bucket se métricas mostrarem rajadas indesejadas nas bordas da janela fixa.
-- Limites por produtor/tenant, múltiplas chaves e rotação individual.
-- Configurar proxy confiável somente quando a topologia de deploy estiver definida; não confiar em `X-Forwarded-For` arbitrário.
+- Definir CIDRs concretos de proxy para cada deploy e confirmar que não há acesso direto à API nem confiança em `X-Forwarded-For` arbitrário.
+- Limites por produtor/tenant e rotação individual; a chave anterior permite apenas sobreposição global temporária.
 - Métricas de bloqueio e erro do storage, sem registrar chave, header ou IP em claro.
 
 ## Critérios de conclusão

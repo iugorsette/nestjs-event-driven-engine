@@ -42,11 +42,13 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `NODE_ENV` | `development`, `test` ou `production` | `development` |
 | `PORT` | Porta HTTP (inteiro de 1 a 65535) | `3000` |
 | `CORS_ORIGINS` | Origens HTTP(S) exatas, separadas por vírgula e sem caminho | vazio |
+| `TRUSTED_PROXY_CIDRS` | IPs/CIDRs dos proxies reversos confiáveis | vazio (não confia em proxy) |
 | `REDIS_URL` | URL `redis://` local ou `rediss://` com TLS em produção | `redis://localhost:6379/0` |
 | `WORKER_CONCURRENCY` | Limite de jobs simultâneos por processo worker (1 a 100) | `5` |
 | `INGEST_API_KEY` | Segredo do produtor, obrigatório para a API em produção e com 32 a 256 caracteres imprimíveis | não definido |
+| `INGEST_API_KEY_PREVIOUS` | Chave anterior aceita durante uma rotação gradual | não definido |
 
-Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Valores inválidos interrompem a inicialização com uma mensagem estruturada. Em produção, configure somente origens confiáveis.
+Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`, o rate limiter usa o endereço do socket e ignora cabeçalhos encaminhados. Configure apenas os CIDRs reais dos proxies que sanitizam `X-Forwarded-For`; não use `0.0.0.0/0` ou `::/0`. Valores inválidos interrompem a inicialização.
 
 ## Documentação
 

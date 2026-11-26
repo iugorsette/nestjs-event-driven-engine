@@ -33,7 +33,9 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - [x] Falhar fechado com `503` se o storage Redis do rate limit estiver indisponível.
 - [x] Cobrir o `429` HTTP, o fail-closed do limiter e o fluxo Redis real de ingestão em integração.
 - [x] Testar expiração da janela, concorrência e fail-closed do script Lua contra Redis real.
-- [ ] Validar IP real atrás do proxy de produção e definir política de rotação de credenciais.
+- [x] Configurar confiança em IP/CIDRs explícitos de proxy e cobrir `X-Forwarded-For` no teste HTTP.
+- [x] Aceitar chave anterior e atual em paralelo para rotação gradual, com comparação em tempo constante.
+- [ ] Definir CIDRs exatos e confirmar a política de cabeçalhos na topologia de produção antes de publicar um deploy.
 
 ## 5. Fila e workers — em andamento
 

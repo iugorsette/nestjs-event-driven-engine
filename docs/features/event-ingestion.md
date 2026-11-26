@@ -33,9 +33,11 @@ Exemplo válido:
 }
 ```
 
-Campos desconhecidos são rejeitados pela `ValidationPipe` global. A rota autentica o produtor pelo header `Authorization: Bearer <INGEST_API_KEY>`; a identidade do produtor/tenant não é aceita no payload. A chave deve ter de 32 a 256 caracteres imprimíveis; em produção ela é obrigatória e deve vir de um secret manager.
+Campos desconhecidos são rejeitados pela `ValidationPipe` global. A rota autentica o produtor pelo header `Authorization: Bearer <INGEST_API_KEY>`; a identidade do produtor/tenant não é aceita no payload. A chave deve ter de 32 a 256 caracteres imprimíveis; em produção ela é obrigatória e deve vir de um secret manager. `INGEST_API_KEY_PREVIOUS` permite aceitar a chave anterior durante uma rotação gradual.
 
 Gere uma chave de desenvolvimento com `openssl rand -hex 32` e configure `INGEST_API_KEY` no `.env` local. Para o exemplo `curl`, exporte a mesma chave no terminal como `INGEST_API_KEY`. Nunca use uma chave real no `.env.example`, README, logs ou Git.
+
+Para rotacionar sem interromper produtores: publique a nova chave em `INGEST_API_KEY` e mantenha a chave atual em `INGEST_API_KEY_PREVIOUS`; atualize os produtores para a nova chave; após confirmar a migração, remova `INGEST_API_KEY_PREVIOUS` e atualize todas as réplicas. O guard compara todas as chaves configuradas em tempo constante. A sobreposição é global e temporária; ainda não há identidade ou revogação individual por produtor.
 
 ## Semântica de aceitação
 
@@ -53,7 +55,7 @@ Gere uma chave de desenvolvimento com `openssl rand -hex 32` e configure `INGEST
 ## Decisões em aberto
 
 - O limite atual é 256 KiB para o corpo JSON completo; o teste confirma o limite exato e uma requisição maior.
-- Chaves múltiplas, rotação sem downtime e identidade/quotas por produtor além do limite por IP.
+- Identidade e quotas individuais por produtor, ou rotação independente por produtor além da sobreposição global de duas chaves.
 - Retenção e compatibilidade de versões do schema.
 - Período de retenção das identidades aceitas; precisa cobrir a janela de retry/replay suportada pelo serviço.
 - Janela de retenção de jobs/idempotência e regra de limpeza após processamento.

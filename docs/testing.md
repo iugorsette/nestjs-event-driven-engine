@@ -17,6 +17,7 @@ npm run lint
 - Contrato de eventos: envelope válido, campos desconhecidos, versão e timestamp inválidos, fingerprint, duplicatas/conflitos e resultado do caso de uso.
 - Adapter BullMQ: job ID determinístico, colisão concorrente, fingerprint conflitante e falha de Redis.
 - Rota `POST /events` com storage fake: aceitação, duplicata, conflito `409`, chave ausente/inválida, campo extra, fila indisponível (`503`), storage do limitador indisponível (`503`) e limite excedido (`429`).
+- Autenticação sobreposta com chave atual/anterior, tracking de IPs distintos encaminhados por proxy explicitamente confiável e rejeição de `X-Forwarded-For` sem proxy confiável; configuração rejeita CIDRs inválidos ou universais.
 - Aplicação HTTP real: resposta de `/health`, UUID de requisição e cabeçalhos Helmet.
 - Limite de corpo JSON: exatamente 256 KiB é parseado; corpos maiores recebem `413 Payload Too Large`.
 
@@ -36,6 +37,6 @@ docker compose down
 
 Os testes HTTP abrem a aplicação em uma porta efêmera de loopback; em ambientes isolados, a execução precisa permitir bind local. A suíte de integração requer também o Redis do Compose. A falha do storage do limitador é coberta em HTTP por um fake determinístico; ainda falta reproduzir indisponibilidade real do Redis nesse cenário.
 
-Ainda falta validar a política de IP atrás do proxy de produção e rotação de credenciais. O handler do worker é demonstrativo, sem persistência de domínio. A suíte não estabelece benchmark de throughput; performance será medida quando o processamento real estiver implementado.
+Os testes simulam um proxy local confiável; os CIDRs e a sanitização de headers ainda precisam ser definidos para a topologia concreta de produção. O handler do worker é demonstrativo, sem persistência de domínio. A suíte não estabelece benchmark de throughput; performance será medida quando o processamento real estiver implementado.
 
 O script Lua é copiado para `dist` pelo Nest CLI. A integração valida limite `429`, `Retry-After`, incremento concorrente, expiração da janela e fail-closed após perda do Redis. Build e lint sozinhos não validam a semântica do script.
