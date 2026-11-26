@@ -47,6 +47,7 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `WORKER_CONCURRENCY` | Limite de jobs simultâneos por processo worker (1 a 100) | `5` |
 | `INGEST_API_KEY` | Segredo do produtor, obrigatório para a API em produção e com 32 a 256 caracteres imprimíveis | não definido |
 | `INGEST_API_KEY_PREVIOUS` | Chave anterior aceita durante uma rotação gradual | não definido |
+| `METRICS_BEARER_TOKEN` | Protege `GET /metrics`; sem token a rota fica desabilitada | não definido |
 
 Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`, o rate limiter usa o endereço do socket e ignora cabeçalhos encaminhados. Configure apenas os CIDRs reais dos proxies que sanitizam `X-Forwarded-For`; não use `0.0.0.0/0` ou `::/0`. Valores inválidos interrompem a inicialização.
 
@@ -58,4 +59,5 @@ Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`
 - [Como executar e interpretar os testes](docs/testing.md)
 - [Roadmap de implementação](docs/roadmap.md)
 - [Catálogo de features atuais e planejadas](docs/features/README.md)
+- [Observabilidade operacional e métricas](docs/features/observability.md)
 

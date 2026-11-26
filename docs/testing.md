@@ -20,6 +20,7 @@ npm run lint
 - Autenticação sobreposta com chave atual/anterior, tracking de IPs distintos encaminhados por proxy explicitamente confiável e rejeição de `X-Forwarded-For` sem proxy confiável; configuração rejeita CIDRs inválidos ou universais.
 - Aplicação HTTP real: resposta de `/health`, UUID de requisição e cabeçalhos Helmet.
 - Health probes: liveness permanece `200` quando o fake de dependência falha; readiness retorna `503`; a integração com Redis real valida readiness `200`.
+- Métricas: labels HTTP normalizadas, decisões de admissão, profundidade da fila, falha de coleta sem vazar detalhes internos e proteção do endpoint com Bearer token.
 - Limite de corpo JSON: exatamente 256 KiB é parseado; corpos maiores recebem `413 Payload Too Large`.
 
 Os testes HTTP sobem a aplicação em uma porta efêmera local. Em ambientes isolados, a execução precisa permitir bind de loopback.

@@ -1,7 +1,7 @@
-import { isIP } from 'node:net';
-import { RedisOptions } from 'ioredis';
+import { isIP } from "node:net";
+import { RedisOptions } from "ioredis";
 
-export type AppEnvironment = 'development' | 'test' | 'production';
+export type AppEnvironment = "development" | "test" | "production";
 
 export interface AppConfig {
   environment: AppEnvironment;
@@ -12,64 +12,72 @@ export interface AppConfig {
   workerConcurrency: number;
   ingestApiKey: string | undefined;
   previousIngestApiKey: string | undefined;
+  metricsBearerToken: string | undefined;
 }
 
-export const APP_CONFIG = Symbol('APP_CONFIG');
+export const APP_CONFIG = Symbol("APP_CONFIG");
 
 const validEnvironments: AppEnvironment[] = [
-  'development',
-  'test',
-  'production',
+  "development",
+  "test",
+  "production",
 ];
 
 function parsePort(value: string | undefined): number {
-  if (value === undefined || value.trim() === '') {
+  if (value === undefined || value.trim() === "") {
     return 3000;
   }
 
   if (!/^\d+$/.test(value)) {
-    throw new Error('PORT must be an integer between 1 and 65535.');
+    throw new Error("PORT must be an integer between 1 and 65535.");
   }
 
   const port = Number(value);
   if (!Number.isSafeInteger(port) || port < 1 || port > 65535) {
-    throw new Error('PORT must be an integer between 1 and 65535.');
+    throw new Error("PORT must be an integer between 1 and 65535.");
   }
 
   return port;
 }
 
 function parseWorkerConcurrency(value: string | undefined): number {
-  if (value === undefined || value.trim() === '') return 5;
+  if (value === undefined || value.trim() === "") return 5;
   if (!/^\d+$/.test(value)) {
-    throw new Error('WORKER_CONCURRENCY must be an integer between 1 and 100.');
+    throw new Error("WORKER_CONCURRENCY must be an integer between 1 and 100.");
   }
 
   const concurrency = Number(value);
-  if (!Number.isSafeInteger(concurrency) || concurrency < 1 || concurrency > 100) {
-    throw new Error('WORKER_CONCURRENCY must be an integer between 1 and 100.');
+  if (
+    !Number.isSafeInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > 100
+  ) {
+    throw new Error("WORKER_CONCURRENCY must be an integer between 1 and 100.");
   }
 
   return concurrency;
 }
 
-function parseIngestApiKey(
+function parseSecret(
   value: string | undefined,
+  name: string,
 ): string | undefined {
-  const apiKey = value === '' ? undefined : value;
+  const apiKey = value === "" ? undefined : value;
   if (apiKey !== undefined && !/^[\x21-\x7E]{32,256}$/.test(apiKey)) {
-    throw new Error('INGEST_API_KEY must contain 32 to 256 printable ASCII characters.');
+    throw new Error(
+      `${name} must contain 32 to 256 printable ASCII characters.`,
+    );
   }
 
   return apiKey;
 }
 
 function parseTrustedProxyCidrs(value: string | undefined): string[] {
-  if (value === undefined || value.trim() === '') return [];
+  if (value === undefined || value.trim() === "") return [];
 
-  return value.split(',').map((entry) => {
+  return value.split(",").map((entry) => {
     const cidr = entry.trim();
-    const [address, prefix, ...extraParts] = cidr.split('/');
+    const [address, prefix, ...extraParts] = cidr.split("/");
     const family = isIP(address);
     const maxPrefix = family === 4 ? 32 : 128;
 
@@ -82,7 +90,7 @@ function parseTrustedProxyCidrs(value: string | undefined): string[] {
           Number(prefix) > maxPrefix))
     ) {
       throw new Error(
-        'TRUSTED_PROXY_CIDRS entries must be valid IP addresses or CIDRs.',
+        "TRUSTED_PROXY_CIDRS entries must be valid IP addresses or CIDRs.",
       );
     }
 
@@ -91,11 +99,11 @@ function parseTrustedProxyCidrs(value: string | undefined): string[] {
 }
 
 function parseCorsOrigins(value: string | undefined): string[] {
-  if (value === undefined || value.trim() === '') {
+  if (value === undefined || value.trim() === "") {
     return [];
   }
 
-  return value.split(',').map((entry) => {
+  return value.split(",").map((entry) => {
     const origin = entry.trim();
     let parsed: URL;
 
@@ -106,7 +114,7 @@ function parseCorsOrigins(value: string | undefined): string[] {
     }
 
     if (
-      !['http:', 'https:'].includes(parsed.protocol) ||
+      !["http:", "https:"].includes(parsed.protocol) ||
       parsed.origin !== origin
     ) {
       throw new Error(
@@ -122,32 +130,32 @@ function parseRedisUrl(
   value: string | undefined,
   appEnvironment: AppEnvironment,
 ): RedisOptions {
-  const redisUrl = value ?? 'redis://localhost:6379/0';
+  const redisUrl = value ?? "redis://localhost:6379/0";
   let parsed: URL;
 
   try {
     parsed = new URL(redisUrl);
   } catch {
-    throw new Error('REDIS_URL must be a valid redis:// or rediss:// URL.');
+    throw new Error("REDIS_URL must be a valid redis:// or rediss:// URL.");
   }
 
   if (
-    !['redis:', 'rediss:'].includes(parsed.protocol) ||
+    !["redis:", "rediss:"].includes(parsed.protocol) ||
     !parsed.hostname ||
-    parsed.search !== '' ||
-    parsed.hash !== '' ||
+    parsed.search !== "" ||
+    parsed.hash !== "" ||
     !/^\/?\d*$/.test(parsed.pathname)
   ) {
-    throw new Error('REDIS_URL must be a valid redis:// or rediss:// URL.');
+    throw new Error("REDIS_URL must be a valid redis:// or rediss:// URL.");
   }
 
-  if (appEnvironment === 'production' && parsed.protocol !== 'rediss:') {
-    throw new Error('REDIS_URL must use TLS (rediss://) in production.');
+  if (appEnvironment === "production" && parsed.protocol !== "rediss:") {
+    throw new Error("REDIS_URL must use TLS (rediss://) in production.");
   }
 
-  const database = parsed.pathname.replace(/^\//, '');
-  const port = parsed.port === '' ? 6379 : Number(parsed.port);
-  const db = database === '' ? 0 : Number(database);
+  const database = parsed.pathname.replace(/^\//, "");
+  const port = parsed.port === "" ? 6379 : Number(parsed.port);
+  const db = database === "" ? 0 : Number(database);
 
   if (
     !Number.isInteger(port) ||
@@ -156,7 +164,7 @@ function parseRedisUrl(
     !Number.isSafeInteger(db) ||
     db < 0
   ) {
-    throw new Error('REDIS_URL contains an invalid port or database number.');
+    throw new Error("REDIS_URL contains an invalid port or database number.");
   }
 
   return {
@@ -165,32 +173,44 @@ function parseRedisUrl(
     db,
     maxRetriesPerRequest: 1,
     enableOfflineQueue: false,
-    ...(parsed.username ? { username: decodeURIComponent(parsed.username) } : {}),
-    ...(parsed.password ? { password: decodeURIComponent(parsed.password) } : {}),
-    ...(parsed.protocol === 'rediss:' ? { tls: {} } : {}),
+    ...(parsed.username
+      ? { username: decodeURIComponent(parsed.username) }
+      : {}),
+    ...(parsed.password
+      ? { password: decodeURIComponent(parsed.password) }
+      : {}),
+    ...(parsed.protocol === "rediss:" ? { tls: {} } : {}),
   };
 }
 
 export function loadAppConfig(
   environment: NodeJS.ProcessEnv = process.env,
 ): AppConfig {
-  const configuredEnvironment = environment.NODE_ENV ?? 'development';
+  const configuredEnvironment = environment.NODE_ENV ?? "development";
 
   if (!validEnvironments.includes(configuredEnvironment as AppEnvironment)) {
     throw new Error(
-      `NODE_ENV must be one of: ${validEnvironments.join(', ')}.`,
+      `NODE_ENV must be one of: ${validEnvironments.join(", ")}.`,
     );
   }
 
   const appEnvironment = configuredEnvironment as AppEnvironment;
-  const ingestApiKey = parseIngestApiKey(environment.INGEST_API_KEY);
-  const previousIngestApiKey = parseIngestApiKey(
+  const ingestApiKey = parseSecret(
+    environment.INGEST_API_KEY,
+    "INGEST_API_KEY",
+  );
+  const previousIngestApiKey = parseSecret(
     environment.INGEST_API_KEY_PREVIOUS,
+    "INGEST_API_KEY_PREVIOUS",
+  );
+  const metricsBearerToken = parseSecret(
+    environment.METRICS_BEARER_TOKEN,
+    "METRICS_BEARER_TOKEN",
   );
 
   if (previousIngestApiKey && !ingestApiKey) {
     throw new Error(
-      'INGEST_API_KEY is required when INGEST_API_KEY_PREVIOUS is set.',
+      "INGEST_API_KEY is required when INGEST_API_KEY_PREVIOUS is set.",
     );
   }
 
@@ -203,12 +223,13 @@ export function loadAppConfig(
     workerConcurrency: parseWorkerConcurrency(environment.WORKER_CONCURRENCY),
     ingestApiKey,
     previousIngestApiKey,
+    metricsBearerToken,
   };
 }
 
 /** The API needs producer credentials; standalone workers do not. */
 export function assertApiConfiguration(config: AppConfig): void {
-  if (config.environment === 'production' && !config.ingestApiKey) {
-    throw new Error('INGEST_API_KEY is required for the API in production.');
+  if (config.environment === "production" && !config.ingestApiKey) {
+    throw new Error("INGEST_API_KEY is required for the API in production.");
   }
 }

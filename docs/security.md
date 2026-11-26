@@ -23,7 +23,7 @@ Este documento distingue controles já configurados de controles planejados. Con
 - Autorização multi-tenant, credenciais individuais e rotação independente por produtor.
 - Política operacional completa de redelivery/DLQ e retenção de idempotência.
 - Persistência ou consultas SQL/NoSQL. Não há sanitização de consulta a implementar até a escolha de um armazenamento.
-- Métricas, tracing distribuído e alertas operacionais.
+- Métricas dos workers, tracing distribuído e alertas operacionais. O endpoint Prometheus da API é protegido por token opcional e fica desabilitado quando o token não está configurado.
 
 ## Regras para as próximas etapas
 

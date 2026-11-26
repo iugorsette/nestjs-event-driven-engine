@@ -54,10 +54,11 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - Documentar migrações, índices, retenção, criptografia e política de acesso.
 - Resolver atomicidade entre gravação de domínio e publicação (por exemplo, avaliar outbox se o fluxo exigir consistência entre banco e fila).
 
-## 7. Observabilidade operacional — planejado
+## 7. Observabilidade operacional — em andamento
 
 - [x] Expor probes separados: liveness do processo e readiness da fila/Redis.
-- Expor métricas de aceitação, fila, retries, falhas, latência e saturação.
+- [x] Expor métricas Prometheus protegidas por token para HTTP, decisões de admissão, profundidade atual da fila e runtime Node.js, com labels de cardinalidade controlada.
+- Implementar métricas dos workers para tentativas, duração, retries, falhas e saturação; definir como agregar scrapes de processos separados.
 - Propagar contexto para workers e tracing distribuído.
 - Definir alertas, SLOs e procedimentos para dead-letter e indisponibilidade de dependências.
 - Integrar o SDK NestJS Observe: chave de desenvolvimento separada, módulo e hook de instrumentação, shutdown hooks, verificação de telemetria local e decisões registradas de privacidade/redaction.

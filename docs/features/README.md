@@ -12,10 +12,13 @@
 - [Fila e workers](queue-and-workers.md) (adapter e consumidor implementados; DLQ/idempotência de negócio pendentes)
 - [Rate limiting distribuído](rate-limiting.md) (limites, proxy configurável por CIDR e rotação global gradual implementados; parâmetros de produção dependem da topologia)
 
+## Em implementação
+
+- [Observabilidade operacional](observability.md) (métricas iniciais da API implementadas; instrumentação de workers e tracing pendentes)
+
 ## Planejado
 
 - [Persistência](persistence.md)
-- [Observabilidade operacional](observability.md)
 
 ## Bootstrap e configuração segura
 
@@ -31,4 +34,4 @@ Detalhes e limites: [segurança](../security.md) e [arquitetura](../architecture
 
 **Estado: implementado.** Cada requisição ganha um UUID gerado pelo servidor, devolvido no header `x-request-id`. Os logs de início e conclusão são JSON e contêm método, status e duração. URL, query string, headers e corpo não são registrados por esse middleware.
 
-O logger não substitui métricas nem tracing; essas capacidades estão planejadas em [observabilidade operacional](observability.md).
+O logger complementa as métricas iniciais descritas em [observabilidade operacional](observability.md); tracing distribuído permanece planejado.
