@@ -5,6 +5,7 @@ import { after, before, describe, it } from 'node:test';
 import { BullModule, getQueueToken } from '@nestjs/bullmq';
 import { Module } from '@nestjs/common';
 import { Queue } from 'bullmq';
+import { AppController } from '../../src/app.controller';
 import { createApp } from '../../src/create-app';
 import { APP_CONFIG, loadAppConfig } from '../../src/config/app-config';
 import { EventsController } from '../../src/events/events.controller';
@@ -14,6 +15,7 @@ import { EVENT_QUEUE_NAME } from '../../src/events/queue/event-queue.constants';
 import { EventsQueueModule } from '../../src/events/queue/events-queue.module';
 import { ProducerApiKeyGuard } from '../../src/security/producer-api-key.guard';
 import { RateLimitingModule } from '../../src/security/rate-limiting/rate-limiting.module';
+import { ReadinessService } from '../../src/observability/readiness.service';
 
 const apiKey = 'portfolio-redis-test-key-0123456789abcdef';
 const config = loadAppConfig({
@@ -29,9 +31,10 @@ const config = loadAppConfig({
     EventsQueueModule,
     RateLimitingModule,
   ],
-  controllers: [EventsController],
+  controllers: [AppController, EventsController],
   providers: [
     ProducerApiKeyGuard,
+    ReadinessService,
     { provide: APP_CONFIG, useValue: config },
   ],
 })
@@ -85,6 +88,8 @@ describe('POST /events with Redis', () => {
         },
         body: JSON.stringify(body),
       });
+
+    assert.equal((await fetch(`${baseUrl}/health/ready`)).status, 200);
 
     const accepted = await post(event);
     assert.equal(accepted.status, 202);

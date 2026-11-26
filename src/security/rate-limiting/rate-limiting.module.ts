@@ -6,6 +6,7 @@ import { RedisThrottlerStorageModule } from './redis-throttler-storage.module';
 
 @Module({
   imports: [
+    RedisThrottlerStorageModule,
     ThrottlerModule.forRootAsync({
       imports: [RedisThrottlerStorageModule],
       inject: [RedisThrottlerStorage],
@@ -16,5 +17,6 @@ import { RedisThrottlerStorageModule } from './redis-throttler-storage.module';
     }),
   ],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
+  exports: [RedisThrottlerStorageModule],
 })
 export class RateLimitingModule {}

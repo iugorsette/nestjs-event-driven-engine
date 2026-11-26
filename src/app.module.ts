@@ -8,6 +8,7 @@ import { EventsQueueModule } from './events/queue/events-queue.module';
 import { APP_CONFIG, loadAppConfig } from './config/app-config';
 import { RateLimitingModule } from './security/rate-limiting/rate-limiting.module';
 import { ProducerApiKeyGuard } from './security/producer-api-key.guard';
+import { ReadinessService } from './observability/readiness.service';
 
 const appConfig = loadAppConfig();
 
@@ -22,6 +23,7 @@ const appConfig = loadAppConfig();
     StructuredLogger,
     RequestContextMiddleware,
     ProducerApiKeyGuard,
+    ReadinessService,
     { provide: APP_CONFIG, useValue: appConfig },
   ],
 })

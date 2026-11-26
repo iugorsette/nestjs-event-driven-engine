@@ -12,6 +12,6 @@ import { EVENT_QUEUE_NAME } from './event-queue.constants'
     { provide: EVENT_ADMISSION_PORT, useExisting: BullMqEventAdmissionAdapter },
     AdmitEventUseCase,
   ],
-  exports: [AdmitEventUseCase],
+  exports: [AdmitEventUseCase, BullModule],
 })
 export class EventsQueueModule {}

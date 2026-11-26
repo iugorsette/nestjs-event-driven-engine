@@ -14,7 +14,15 @@ import { AppController } from '../src/app.controller';
 import { loadAppConfig } from '../src/config/app-config';
 import { createApp } from '../src/create-app';
 import { RequestContextMiddleware } from '../src/observability/request-context.middleware';
+import { ReadinessService } from '../src/observability/readiness.service';
 import { StructuredLogger } from '../src/observability/structured-logger';
+
+const readinessState = { available: true };
+const readinessStub = {
+  async check(): Promise<void> {
+    if (!readinessState.available) throw new Error('dependency unavailable');
+  },
+};
 
 @Controller('test-client-ip')
 class ClientIpTestController {
@@ -26,7 +34,11 @@ class ClientIpTestController {
 
 @Module({
   controllers: [AppController, ClientIpTestController],
-  providers: [StructuredLogger, RequestContextMiddleware],
+  providers: [
+    StructuredLogger,
+    RequestContextMiddleware,
+    { provide: ReadinessService, useValue: readinessStub },
+  ],
 })
 class TestAppModule implements NestModule {
   configure(consumer: MiddlewareConsumer): void {
@@ -39,6 +51,7 @@ describe('HTTP application', () => {
   let baseUrl: string;
 
   before(async () => {
+    readinessState.available = true;
     app = await createApp(
       loadAppConfig({ NODE_ENV: 'test' }),
       false,
@@ -61,6 +74,21 @@ describe('HTTP application', () => {
       response.headers.get('x-request-id') ?? '',
       /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i,
     );
+  });
+
+  it('keeps liveness healthy and marks readiness unavailable when dependencies fail', async () => {
+    const ready = await fetch(`${baseUrl}/health/ready`);
+    assert.equal(ready.status, 200);
+
+    readinessState.available = false;
+    const unavailable = await fetch(`${baseUrl}/health/ready`);
+    const liveness = await fetch(`${baseUrl}/health/live`);
+    const legacyHealth = await fetch(`${baseUrl}/health`);
+    readinessState.available = true;
+
+    assert.equal(unavailable.status, 503);
+    assert.equal(liveness.status, 200);
+    assert.equal(legacyHealth.status, 200);
   });
 
   it('applies security headers to HTTP responses', async () => {

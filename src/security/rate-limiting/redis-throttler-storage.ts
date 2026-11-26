@@ -114,6 +114,10 @@ export class RedisThrottlerStorage
     }
   }
 
+  async checkConnection(): Promise<void> {
+    await this.redis.ping();
+  }
+
   onModuleDestroy(): void {
     this.redis.disconnect();
   }
