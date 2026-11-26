@@ -4,7 +4,7 @@ Um motor de processamento de eventos em construção com NestJS e TypeScript. O 
 
 ## Estado atual
 
-A base atual inclui o bootstrap NestJS, endpoints `/health` e `POST /events`, autenticação de produtor, rate limiting compartilhado via Redis, validação defensiva de HTTP, logs JSON com correlação por requisição, adapter de admissão BullMQ/Redis e um worker consumidor em processo separado. A persistência de domínio ainda será implementada; o handler atual é demonstrativo e não grava efeitos de negócio.
+A base atual inclui o bootstrap NestJS, probes `/health/live` e `/health/ready` (com `/health` mantido como alias de liveness), `POST /events`, autenticação de produtor, rate limiting compartilhado via Redis, validação defensiva de HTTP, logs JSON com correlação por requisição, adapter de admissão BullMQ/Redis e um worker consumidor em processo separado. A persistência de domínio ainda será implementada; o handler atual é demonstrativo e não grava efeitos de negócio.
 
 ## Requisitos
 
@@ -25,7 +25,7 @@ Configure `INGEST_API_KEY` no arquivo `.env` com uma chave gerada, por exemplo `
 npm run start:dev
 ```
 
-Verifique `http://localhost:3000/health`; a resposta esperada é `{"status":"ok"}`. Configure a mesma chave no shell para enviar uma amostra: `export INGEST_API_KEY='<valor configurado no .env>'`.
+Verifique `http://localhost:3000/health/live` para liveness e `/health/ready` para confirmar acesso ao Redis; ambas respondem `{"status":"ok"}` quando saudáveis. Configure a mesma chave no shell para enviar uma amostra: `export INGEST_API_KEY='<valor configurado no .env>'`.
 
 Em outro terminal, inicie o consumidor com `npm run start:worker:dev`. Envie eventos com `POST /events` e `Authorization: Bearer <INGEST_API_KEY>`; a API responde `202` depois de confirmar a publicação no Redis.
 

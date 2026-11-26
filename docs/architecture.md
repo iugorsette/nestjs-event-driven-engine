@@ -19,7 +19,7 @@ flowchart LR
   Nest --> Logs[Logger JSON]
 ```
 
-`GET /health` e `POST /events` estão disponíveis. A rota de ingestão usa DTO estrito, autenticação Bearer, rate limit Redis compartilhado e o caso de uso de admissão. Ainda não há persistência de domínio.
+`GET /health` e `GET /health/live` verificam liveness do processo. `GET /health/ready` verifica acesso ao Redis por meio da fila BullMQ e do storage de rate limit. `POST /events` usa DTO estrito, autenticação Bearer, rate limit Redis compartilhado e o caso de uso de admissão. Ainda não há persistência de domínio nem a probe verifica presença de workers.
 
 ## Fluxo assíncrono implementado até aqui
 

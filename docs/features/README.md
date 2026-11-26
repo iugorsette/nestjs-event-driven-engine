@@ -25,7 +25,7 @@ Detalhes e limites: [segurança](../security.md) e [arquitetura](../architecture
 
 ## Health endpoint
 
-**Estado: implementado.** `GET /health` responde `{"status":"ok"}` para indicar que o processo HTTP está respondendo. Como ainda não há dependências externas, essa rota não verifica Redis ou banco e não deve ser tratada como readiness de um futuro pipeline.
+**Estado: implementado.** `GET /health` e `GET /health/live` indicam que o processo HTTP está respondendo. `GET /health/ready` verifica acesso ao Redis da fila e do rate limiter e responde `503` se uma dessas dependências não estiver disponível. Readiness não afirma que há workers ativos ou persistência de domínio.
 
 ## Logging HTTP correlacionado
 

@@ -12,7 +12,7 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - Validação de ambiente e carregamento de `.env` — implementado.
 - Logs JSON e correlação por requisição — implementado.
 - Testes de configuração, DTO validation, bootstrap, endpoint de health, request ID e headers — implementado.
-- Separar liveness e readiness quando o serviço passar a depender de infraestrutura externa.
+- [x] Separar liveness e readiness depois que Redis se tornou dependência obrigatória da API.
 
 ## 3. Contrato de ingestão — em andamento
 
@@ -56,6 +56,7 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 
 ## 7. Observabilidade operacional — planejado
 
+- [x] Expor probes separados: liveness do processo e readiness da fila/Redis.
 - Expor métricas de aceitação, fila, retries, falhas, latência e saturação.
 - Propagar contexto para workers e tracing distribuído.
 - Definir alertas, SLOs e procedimentos para dead-letter e indisponibilidade de dependências.
