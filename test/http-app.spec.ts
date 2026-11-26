@@ -2,10 +2,13 @@ import 'reflect-metadata';
 import * as assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import {
+  Controller,
+  Get,
   INestApplication,
   MiddlewareConsumer,
   Module,
   NestModule,
+  Req,
 } from '@nestjs/common';
 import { AppController } from '../src/app.controller';
 import { loadAppConfig } from '../src/config/app-config';
@@ -13,8 +16,16 @@ import { createApp } from '../src/create-app';
 import { RequestContextMiddleware } from '../src/observability/request-context.middleware';
 import { StructuredLogger } from '../src/observability/structured-logger';
 
+@Controller('test-client-ip')
+class ClientIpTestController {
+  @Get()
+  getClientIp(@Req() request: { ip: string }): { ip: string } {
+    return { ip: request.ip };
+  }
+}
+
 @Module({
-  controllers: [AppController],
+  controllers: [AppController, ClientIpTestController],
   providers: [StructuredLogger, RequestContextMiddleware],
 })
 class TestAppModule implements NestModule {
@@ -57,6 +68,14 @@ describe('HTTP application', () => {
 
     assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
     assert.ok(response.headers.get('x-frame-options'));
+  });
+
+  it('ignores forwarded IP headers when no proxy is trusted', async () => {
+    const response = await fetch(`${baseUrl}/test-client-ip`, {
+      headers: { 'x-forwarded-for': '198.51.100.99' },
+    });
+
+    assert.deepEqual(await response.json(), { ip: '127.0.0.1' });
   });
 
   it('rejects JSON request bodies larger than 256 KiB', async () => {

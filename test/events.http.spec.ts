@@ -19,17 +19,25 @@ import { classifyEventSubmission } from '../src/events/event-fingerprint';
 import { ProducerApiKeyGuard } from '../src/security/producer-api-key.guard';
 
 const apiKey = 'portfolio-test-key-0123456789abcdef0123456789abcdef';
-const config = loadAppConfig({ NODE_ENV: 'test', INGEST_API_KEY: apiKey });
+const previousApiKey = 'previous-test-key-0123456789abcdef0123456789';
+const config = loadAppConfig({
+  NODE_ENV: 'test',
+  INGEST_API_KEY: apiKey,
+  INGEST_API_KEY_PREVIOUS: previousApiKey,
+  TRUSTED_PROXY_CIDRS: '127.0.0.1/32',
+});
 
 class TestThrottleStorage implements ThrottlerStorage {
   private readonly counters = new Map<
     string,
     { totalHits: number; expiresAt: number; blockedUntil: number }
   >();
+  readonly trackerKeys = new Set<string>();
   unavailable = false;
 
   reset(): void {
     this.counters.clear();
+    this.trackerKeys.clear();
     this.unavailable = false;
   }
 
@@ -45,6 +53,7 @@ class TestThrottleStorage implements ThrottlerStorage {
     }
 
     const storageKey = `${throttlerName}:${key}`;
+    this.trackerKeys.add(storageKey);
     const now = Date.now();
     let counter = this.counters.get(storageKey);
 
@@ -137,9 +146,11 @@ describe('POST /events', () => {
   async function postEvent(
     body: unknown = event,
     authorization: string | null = `Bearer ${apiKey}`,
+    forwardedFor?: string,
   ): Promise<Response> {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (authorization !== null) headers.authorization = authorization;
+    if (forwardedFor) headers['x-forwarded-for'] = forwardedFor;
     return fetch(`${baseUrl}/events`, {
       method: 'POST',
       headers,
@@ -163,12 +174,30 @@ describe('POST /events', () => {
 
   it('returns 202 for accepted events and identical retries without re-enqueueing', async () => {
     const first = await postEvent();
-    const retry = await postEvent();
+    const retry = await postEvent(event, `Bearer ${previousApiKey}`);
 
     assert.equal(first.status, 202);
     assert.deepEqual(await first.json(), { eventId: event.eventId, status: 'accepted' });
     assert.equal(retry.status, 202);
     assert.equal(admission.addCalls, 1);
+  });
+
+  it('uses forwarded client IPs only through configured trusted proxies', async () => {
+    throttleStorage.reset();
+    const first = await postEvent(
+      { ...event, eventId: 'f563d66e-45af-41b1-ac9a-107961dcb82b' },
+      `Bearer ${apiKey}`,
+      '198.51.100.10',
+    );
+    const second = await postEvent(
+      { ...event, eventId: 'e21dabf7-257c-4d92-a5b5-fef7932d9d61' },
+      `Bearer ${apiKey}`,
+      '198.51.100.11',
+    );
+
+    assert.equal(first.status, 202);
+    assert.equal(second.status, 202);
+    assert.equal(throttleStorage.trackerKeys.size, 2);
   });
 
   it('returns 409 when an event ID is reused with different content', async () => {

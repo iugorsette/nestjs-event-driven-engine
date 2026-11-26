@@ -20,6 +20,7 @@ const config = loadAppConfig({
   ...process.env,
   NODE_ENV: 'test',
   INGEST_API_KEY: apiKey,
+  TRUSTED_PROXY_CIDRS: '127.0.0.1/32',
 });
 
 @Module({
@@ -45,9 +46,8 @@ describe('POST /events with Redis', () => {
 
   before(async () => {
     app = await createApp(config, false, RedisBackedIngestionTestModule);
-    // Trust only the local test proxy and use a fresh tracker per run so Redis
-    // state from an earlier run cannot affect the 30-request assertion.
-    app.getHttpAdapter().getInstance().set('trust proxy', 'loopback');
+    // Use a fresh forwarded IP so Redis state from an earlier run cannot affect
+    // the 30-request assertion. createApp trusts only the configured loopback.
     await app.listen(0, '127.0.0.1');
     baseUrl = await app.getUrl();
     queue = app.get<Queue<QueuedEventData>>(getQueueToken(EVENT_QUEUE_NAME));

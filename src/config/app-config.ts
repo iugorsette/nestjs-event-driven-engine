@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import { RedisOptions } from 'ioredis';
 
 export type AppEnvironment = 'development' | 'test' | 'production';
@@ -6,9 +7,11 @@ export interface AppConfig {
   environment: AppEnvironment;
   port: number;
   corsOrigins: string[];
+  trustedProxyCidrs: string[];
   redis: RedisOptions;
   workerConcurrency: number;
   ingestApiKey: string | undefined;
+  previousIngestApiKey: string | undefined;
 }
 
 export const APP_CONFIG = Symbol('APP_CONFIG');
@@ -59,6 +62,32 @@ function parseIngestApiKey(
   }
 
   return apiKey;
+}
+
+function parseTrustedProxyCidrs(value: string | undefined): string[] {
+  if (value === undefined || value.trim() === '') return [];
+
+  return value.split(',').map((entry) => {
+    const cidr = entry.trim();
+    const [address, prefix, ...extraParts] = cidr.split('/');
+    const family = isIP(address);
+    const maxPrefix = family === 4 ? 32 : 128;
+
+    if (
+      family === 0 ||
+      extraParts.length > 0 ||
+      (prefix !== undefined &&
+        (!/^\d+$/.test(prefix) ||
+          Number(prefix) === 0 ||
+          Number(prefix) > maxPrefix))
+    ) {
+      throw new Error(
+        'TRUSTED_PROXY_CIDRS entries must be valid IP addresses or CIDRs.',
+      );
+    }
+
+    return cidr;
+  });
 }
 
 function parseCorsOrigins(value: string | undefined): string[] {
@@ -154,14 +183,26 @@ export function loadAppConfig(
   }
 
   const appEnvironment = configuredEnvironment as AppEnvironment;
+  const ingestApiKey = parseIngestApiKey(environment.INGEST_API_KEY);
+  const previousIngestApiKey = parseIngestApiKey(
+    environment.INGEST_API_KEY_PREVIOUS,
+  );
+
+  if (previousIngestApiKey && !ingestApiKey) {
+    throw new Error(
+      'INGEST_API_KEY is required when INGEST_API_KEY_PREVIOUS is set.',
+    );
+  }
 
   return {
     environment: appEnvironment,
     port: parsePort(environment.PORT),
     corsOrigins: parseCorsOrigins(environment.CORS_ORIGINS),
+    trustedProxyCidrs: parseTrustedProxyCidrs(environment.TRUSTED_PROXY_CIDRS),
     redis: parseRedisUrl(environment.REDIS_URL, appEnvironment),
     workerConcurrency: parseWorkerConcurrency(environment.WORKER_CONCURRENCY),
-    ingestApiKey: parseIngestApiKey(environment.INGEST_API_KEY),
+    ingestApiKey,
+    previousIngestApiKey,
   };
 }
 

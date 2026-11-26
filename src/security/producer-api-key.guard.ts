@@ -11,16 +11,16 @@ import { APP_CONFIG, AppConfig } from '../config/app-config';
 
 @Injectable()
 export class ProducerApiKeyGuard implements CanActivate {
-  private readonly expectedDigest: Buffer | undefined;
+  private readonly expectedDigests: Buffer[];
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
-    this.expectedDigest = config.ingestApiKey
-      ? createHash('sha256').update(config.ingestApiKey).digest()
-      : undefined;
+    this.expectedDigests = [config.ingestApiKey, config.previousIngestApiKey]
+      .filter((key): key is string => key !== undefined)
+      .map((key) => createHash('sha256').update(key).digest());
   }
 
   canActivate(context: ExecutionContext): boolean {
-    if (!this.expectedDigest) {
+    if (this.expectedDigests.length === 0) {
       throw new ServiceUnavailableException(
         'Event ingestion authentication is not configured.',
       );
@@ -37,7 +37,10 @@ export class ProducerApiKeyGuard implements CanActivate {
     const suppliedDigest = createHash('sha256')
       .update(match?.[1] ?? '')
       .digest();
-    const matches = timingSafeEqual(this.expectedDigest, suppliedDigest);
+    let matches = false;
+    for (const expectedDigest of this.expectedDigests) {
+      matches = timingSafeEqual(expectedDigest, suppliedDigest) || matches;
+    }
 
     if (!match || !matches) {
       throw new UnauthorizedException('A valid producer bearer token is required.');

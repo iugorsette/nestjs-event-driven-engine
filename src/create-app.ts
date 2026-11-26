@@ -29,6 +29,9 @@ export async function createApp(
     bodyParser: false,
   });
 
+  app.getHttpAdapter()
+    .getInstance()
+    .set('trust proxy', config.trustedProxyCidrs);
   app.use(json({ limit: MAX_REQUEST_BODY_BYTES }));
   app.use(helmet());
   app.use(hpp());

@@ -25,8 +25,10 @@ describe('application configuration', () => {
       environment: 'development',
       port: 3000,
       corsOrigins: [],
+      trustedProxyCidrs: [],
       workerConcurrency: 5,
       ingestApiKey: undefined,
+      previousIngestApiKey: undefined,
       redis: {
         host: 'localhost',
         port: 6379,
@@ -43,15 +45,19 @@ describe('application configuration', () => {
         NODE_ENV: 'production',
         PORT: '8080',
         CORS_ORIGINS: 'https://console.example.com, http://localhost:3001',
+        TRUSTED_PROXY_CIDRS: '10.0.0.0/8,2001:db8::/32',
         REDIS_URL: 'rediss://engine:secret@redis.example.com:6380/2',
         INGEST_API_KEY: '01234567890123456789012345678901',
+        INGEST_API_KEY_PREVIOUS: 'abcdef0123456789abcdef0123456789',
       }),
       {
         environment: 'production',
         port: 8080,
         corsOrigins: ['https://console.example.com', 'http://localhost:3001'],
+        trustedProxyCidrs: ['10.0.0.0/8', '2001:db8::/32'],
         workerConcurrency: 5,
         ingestApiKey: '01234567890123456789012345678901',
+        previousIngestApiKey: 'abcdef0123456789abcdef0123456789',
         redis: {
           host: 'redis.example.com',
           port: 6380,
@@ -84,6 +90,32 @@ describe('application configuration', () => {
     ]) {
       assert.throws(() => loadAppConfig({ CORS_ORIGINS: origin }), /CORS_ORIGINS/);
     }
+  });
+
+  it('validates trusted proxy IP addresses and CIDR prefixes', () => {
+    for (const TRUSTED_PROXY_CIDRS of [
+      'proxy.example.com',
+      '10.0.0.0/33',
+      '2001:db8::/129',
+      '0.0.0.0/0',
+      '::/0',
+      '127.0.0.1,,10.0.0.0/8',
+    ]) {
+      assert.throws(
+        () => loadAppConfig({ TRUSTED_PROXY_CIDRS }),
+        /TRUSTED_PROXY_CIDRS/,
+      );
+    }
+  });
+
+  it('requires the current producer key when a previous key is configured', () => {
+    assert.throws(
+      () =>
+        loadAppConfig({
+          INGEST_API_KEY_PREVIOUS: 'abcdef0123456789abcdef0123456789',
+        }),
+      /INGEST_API_KEY is required/,
+    );
   });
 
   it('requires TLS for production Redis connections', () => {
