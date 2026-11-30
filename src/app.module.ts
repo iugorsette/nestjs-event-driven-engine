@@ -13,7 +13,8 @@ import {
   MetricsController,
   MetricsTokenGuard,
 } from "./observability/metrics.controller";
-import { PipelineMetricsService } from "./observability/pipeline-metrics.service";
+import { PostgresModule } from "./persistence/postgres.module";
+import { OrdersController } from "./events/orders.controller";
 
 const appConfig = loadAppConfig();
 
@@ -22,14 +23,14 @@ const appConfig = loadAppConfig();
     BullModule.forRoot({ connection: appConfig.redis }),
     EventsQueueModule,
     RateLimitingModule,
+    PostgresModule,
   ],
-  controllers: [AppController, EventsController, MetricsController],
+  controllers: [AppController, EventsController, MetricsController, OrdersController],
   providers: [
     StructuredLogger,
     RequestContextMiddleware,
     ProducerApiKeyGuard,
     ReadinessService,
-    PipelineMetricsService,
     MetricsTokenGuard,
     { provide: APP_CONFIG, useValue: appConfig },
   ],

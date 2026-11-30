@@ -1,10 +1,10 @@
 # Ingestão de eventos
 
-**Estado: contrato, caso de uso, adapter BullMQ, worker e `POST /events` implementados.** A rota exige chave de produtor, aplica limite distribuído por IP e só responde `202` depois da confirmação do job no Redis. O handler atual é demonstrativo e não persiste efeitos de negócio.
+**Estado: contrato, adapter BullMQ, worker e `POST /events` implementados.** A rota exige chave de produtor, aplica limite distribuído por IP e só responde `202` depois da confirmação do job no Redis. O worker projeta `order.created` versão 1 em Postgres.
 
 ## Objetivo
 
-Receber eventos de produtores autenticados, validar o contrato e colocá-los em uma fila durável sem manter a conexão HTTP aberta durante o processamento.
+Receber eventos de produtores autenticados, validar o envelope e encaminhá-los à fila para processamento assíncrono.
 
 ## Envelope inicial
 
@@ -41,14 +41,13 @@ Para rotacionar sem interromper produtores: publique a nova chave em `INGEST_API
 
 ## Semântica de aceitação
 
-- `202 Accepted` só depois de a fila confirmar publicação durável.
+- `202 Accepted` só depois de a fila confirmar a publicação.
 - Erro de validação deve identificar o campo sem ecoar segredos ou payloads sensíveis.
 - `eventId` é a identidade estável de idempotência; não será necessário um segundo header `Idempotency-Key` no contrato inicial.
 - Reenvio do mesmo `eventId` com o mesmo envelope é duplicata e deve devolver a confirmação original sem publicar de novo.
 - Reenvio do mesmo `eventId` com conteúdo diferente é conflito HTTP `409` e não deve publicar.
-- A aplicação não pode responder como aceitação antes de o adaptador confirmar publicação durável.
 - Indisponibilidade da fila deverá retornar erro retryable (`503`) e nunca confirmação de aceitação.
-- Limite inicial: até 30 requisições por IP em 60 segundos, seguido de bloqueio de 60 segundos (`429`). O estado fica no Redis para compartilhar o limite entre réplicas; falha do Redis de rate limit retorna `503` (fail-closed).
+- O limite padrão é de 30 requisições por IP em 60 segundos, seguido de bloqueio de 60 segundos (`429`). Configure `INGEST_RATE_LIMIT_PER_MINUTE` para ajustar a cota. Falha do Redis de rate limit retorna `503`.
 - O storage usa janela fixa atômica em Lua e armazena no Redis apenas um hash do tracker, sem o IP em texto claro. A janela fixa pode permitir rajadas na borda entre janelas; revisar a estratégia com tráfego medido.
 - Requisições repetidas idênticas devolvem `202` sem criar outro job; `eventId` repetido com conteúdo diferente devolve `409`.
 
@@ -57,12 +56,10 @@ Para rotacionar sem interromper produtores: publique a nova chave em `INGEST_API
 - O limite atual é 256 KiB para o corpo JSON completo; o teste confirma o limite exato e uma requisição maior.
 - Identidade e quotas individuais por produtor, ou rotação independente por produtor além da sobreposição global de duas chaves.
 - Retenção e compatibilidade de versões do schema.
-- Período de retenção das identidades aceitas; precisa cobrir a janela de retry/replay suportada pelo serviço.
-- Janela de retenção de jobs/idempotência e regra de limpeza após processamento.
 
 O caso de uso chama a porta de admissão com o evento e seu fingerprint. O adapter BullMQ usa `eventId` como `jobId` e confere o fingerprint do job persistido após a publicação para tratar IDs repetidos e concorrentes. O controlador mapeia indisponibilidade da fila para `503` e conflito de identidade para `409`.
 
-O `202` significa que Redis confirmou a publicação, não que o evento foi processado nem que não pode haver perda em qualquer falha. A configuração Redis local tem AOF `everysec` e RPO aproximado de um segundo em falha abrupta. Jobs são retidos sem expurgo automático para preservar deduplicação, o que requer uma política de capacidade antes de uso contínuo.
+O `202` confirma a publicação no Redis. A configuração local usa AOF `everysec`, com perda de até aproximadamente um segundo em uma falha abrupta típica. A deduplicação HTTP dura enquanto o job existir. Jobs concluídos podem ser removidos após 7 dias e falhos após 30 dias. O Postgres continua protegendo efeitos já processados após o expurgo do job.
 
 ## Critérios de conclusão
 
@@ -78,13 +75,13 @@ O `202` significa que Redis confirmou a publicação, não que o evento foi proc
 
 ## Exemplo local
 
-Configure `INGEST_API_KEY` no `.env`, inicie Redis, API e worker e envie um evento:
+Configure `INGEST_API_KEY`, aplique a migração e inicie Redis, Postgres, API e worker. Em seguida, envie um evento com IDs inéditos:
 
 ```bash
 curl -i http://localhost:3000/events \
   -H "Authorization: Bearer $INGEST_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d '{"eventId":"5fd55d2a-4506-4cd5-9314-2f0a00a43167","eventType":"order.created","schemaVersion":1,"occurredAt":"2026-11-17T12:30:00Z","payload":{"orderId":"ord-123"}}'
+  -d '{"eventId":"5fd55d2a-4506-4cd5-9314-2f0a00a43167","eventType":"order.created","schemaVersion":1,"occurredAt":"2026-11-17T12:30:00Z","payload":{"orderId":"ord-123","totalCents":4200}}'
 ```
 
-Uma publicação confirmada responde `202` com `{"eventId":"…","status":"accepted"}`. O worker registra metadados demonstrativos; ainda não existe persistência do payload ou efeito de domínio.
+Uma publicação confirmada responde `202` com `{"eventId":"…","status":"accepted"}`. Consulte `GET /orders/ord-123` com a mesma credencial depois que o worker concluir a projeção.

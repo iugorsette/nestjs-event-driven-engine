@@ -1,5 +1,5 @@
 import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Inject, Injectable } from '@nestjs/common';
+import { BeforeApplicationShutdown, Inject, Injectable } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
@@ -7,6 +7,7 @@ import { loadAppConfig } from '../../config/app-config';
 import {
   EventProcessorPort,
   EVENT_PROCESSOR,
+  PermanentEventError,
 } from '../application/event-processor.port';
 import { IngestEventDto } from '../dto/ingest-event.dto';
 import { fingerprintEvent } from '../event-fingerprint';
@@ -21,7 +22,7 @@ import { QueuedEventData } from '../queue/bullmq-event-admission.adapter';
   concurrency: loadAppConfig().workerConcurrency,
 })
 @Injectable()
-export class EventIngestionWorker extends WorkerHost {
+export class EventIngestionWorker extends WorkerHost implements BeforeApplicationShutdown {
   constructor(
     @Inject(EVENT_PROCESSOR)
     private readonly eventProcessor: EventProcessorPort,
@@ -44,7 +45,10 @@ export class EventIngestionWorker extends WorkerHost {
         attempt: job.attemptsMade + 1,
       });
       return { eventId: event.eventId };
-    } catch (error) {
+    } catch (failure) {
+      const error = failure instanceof PermanentEventError
+        ? new UnrecoverableError(failure.message)
+        : failure;
       this.logger.error({
         event: 'event.processing.failed',
         eventId: event?.eventId ?? job.id,
@@ -56,6 +60,10 @@ export class EventIngestionWorker extends WorkerHost {
       });
       throw error instanceof Error ? error : new Error('Event processing failed.');
     }
+  }
+
+  async beforeApplicationShutdown(): Promise<void> {
+    await this.worker.close();
   }
 
   private async parseJob(job: Job<QueuedEventData>): Promise<IngestEventDto> {

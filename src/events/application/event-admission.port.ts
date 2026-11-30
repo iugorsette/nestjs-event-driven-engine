@@ -12,8 +12,8 @@ export class EventAdmissionUnavailableError extends Error {
 }
 
 /**
- * Implementations must atomically reserve eventId and durably publish accepted
- * events. They may return `accepted` only after the queue confirms durability.
+ * Implementations reserve eventId atomically with enqueueing and report
+ * acceptance only after the queue confirms publication.
  */
 export interface EventAdmissionPort {
   admit(

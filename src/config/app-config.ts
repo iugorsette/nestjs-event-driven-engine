@@ -17,6 +17,15 @@ export interface AppConfig {
 
 export const APP_CONFIG = Symbol("APP_CONFIG");
 
+export function loadIngestRateLimit(value = process.env.INGEST_RATE_LIMIT_PER_MINUTE): number {
+  if (value === undefined || value === "") return 30;
+  const limit = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(limit) || limit < 1) {
+    throw new Error("INGEST_RATE_LIMIT_PER_MINUTE must be a positive integer.");
+  }
+  return limit;
+}
+
 const validEnvironments: AppEnvironment[] = [
   "development",
   "test",

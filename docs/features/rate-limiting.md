@@ -8,7 +8,7 @@ Reduzir brute force e abuso acidental/malicioso com contadores compartilhados en
 
 ## Direção técnica
 
-O guard global aplica 120 requisições/minuto por IP às rotas HTTP, exceto `GET /health`. `POST /events` substitui esse limite por 30 requisições/minuto e bloqueia por 60 segundos quando excedido. As respostas incluem `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` e `Retry-After` quando bloqueadas. A contagem fica em janela fixa implementada por script Lua atômico; as chaves Redis contêm hash do tracker, não o IP em texto claro. O limite é por IP mesmo após autenticação, como defesa contra brute force e abuso de credenciais.
+O guard global aplica 120 requisições/minuto por IP às rotas HTTP. Probes e `GET /metrics` estão isentos. `POST /events` usa a cota definida em `INGEST_RATE_LIMIT_PER_MINUTE` (30 por padrão) e bloqueia por 60 segundos quando excedida. As respostas incluem `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` e `Retry-After` quando bloqueadas. A contagem fica em janela fixa implementada por script Lua atômico; as chaves Redis contêm hash do tracker, não o IP em texto claro. O limite é por IP mesmo após autenticação, como defesa contra brute force e abuso de credenciais.
 
 Por padrão, não há proxies confiáveis e Express usa o IP do socket. Configure `TRUSTED_PROXY_CIDRS` com endereços/CIDRs exatos da infraestrutura de proxy para que Express derive `req.ip` da cadeia `X-Forwarded-For`. A borda deve remover ou sobrescrever esse header recebido do cliente, e a aplicação não deve ser acessível por uma rota que contorne a borda. CIDRs universais não são seguros.
 

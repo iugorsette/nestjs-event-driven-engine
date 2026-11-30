@@ -1,6 +1,6 @@
 # Fila e workers
 
-**Estado: adapter BullMQ/Redis, consumidor NestJS e rota de ingresso implementados; processamento de negócio persistente ainda não existe.**
+O adapter recebe eventos via API, publica no BullMQ/Redis e um worker separado grava os efeitos no Postgres.
 
 ## Objetivo
 
@@ -17,13 +17,12 @@ Separar aceitação HTTP do processamento demorado e absorver picos de volume co
 - `WORKER_CONCURRENCY` configura o limite por processo (padrão 5; faixa aceita de 1 a 100). O padrão é uma hipótese didática, não um resultado de benchmark. Concorrência total cresce com o número de processos.
 - Jobs são adicionados com até 5 tentativas e backoff exponencial com jitter. Falhas do handler são relançadas para o BullMQ controlar retry; o log inclui metadados técnicos, sem payload ou mensagem da exceção.
 - O Nest recebe sinais de encerramento e fecha o contexto do worker para permitir que jobs ativos terminem antes da saída. Em encerramento abrupto, o BullMQ pode recuperar jobs stalled, então o processamento continua exigindo idempotência.
-- O handler atual (`DemoEventProcessor`) só registra metadados demonstrativos. Job concluído significa que esse handler de demonstração terminou; não significa que um efeito de negócio foi persistido.
+- O handler persiste recibos e a projeção de pedidos na mesma transação para `order.created` versão 1. Uma reentrega confirma o recibo original antes de concluir.
 - `POST /events` publica eventos autenticados após validação, rate limit e confirmação do adapter; o worker os consome assincronamente.
 - `npm run test:redis` verifica o adapter contra Redis real; a suíte padrão usa um fake.
 - A imagem local habilita AOF com `appendfsync everysec`; Redis pode perder cerca de um segundo de gravações após falha abrupta. A configuração não prova durabilidade sem perda.
-- Jobs concluídos e falhos permanecem no Redis. A retenção indefinida preserva a deduplicação atual por `jobId`, mas consome memória; tamanho, retenção e expurgo precisam de uma estratégia explícita antes de operação contínua.
-
-BullMQ ignora um `jobId` repetido enquanto o registro daquele job ainda existe; quando o job é removido, o mesmo ID pode ser aceito novamente. Por isso, a limpeza automática de jobs deve esperar uma política de retenção que preserve a idempotência pelo período definido. [Documentação de job IDs](https://docs.bullmq.io/guide/jobs/job-ids)
+- Jobs concluídos são elegíveis para expurgo após 7 dias. Jobs falhos ficam disponíveis para investigação e redrive por 30 dias a partir da última falha terminal. O BullMQ expurga de forma preguiçosa quando outros jobs chegam ao mesmo estado terminal. O comando `prune` cobre filas ociosas e jobs antigos.
+- BullMQ ignora um `jobId` repetido enquanto o job existe. Após o expurgo, um reenvio pode receber `202` e entrar novamente na fila. O recibo no Postgres impede reaplicar o efeito e detecta divergência de conteúdo durante o processamento. [Documentação de job IDs](https://docs.bullmq.io/guide/jobs/job-ids)
 
 ## Direção técnica
 
@@ -31,33 +30,18 @@ BullMQ com Redis foi escolhido. A API publicará envelopes validados; workers co
 
 O worker usa `@Processor`/`WorkerHost` do Nest e executa em um application context sem servidor HTTP. A concorrência local melhora o aproveitamento em tarefas com I/O; aumentar réplicas oferece paralelismo e disponibilidade, mas eleva a concorrência agregada e a pressão sobre Redis e dependências. O valor precisa ser medido com a carga real. [NestJS queues](https://docs.nestjs.com/techniques/queues), [BullMQ concurrency](https://docs.bullmq.io/guide/workers/concurrency)
 
-O retry atual tem cinco tentativas totais, backoff exponencial iniciado em um segundo e jitter de 50%. Entradas inválidas usam `UnrecoverableError`; erros transitórios do processador seguem o retry comum. Após esgotar tentativas, BullMQ mantém o job no estado `failed`. Isso é uma área de falhas consultável, ainda não uma DLQ separada com redrive e auditoria. [BullMQ retries](https://docs.bullmq.io/guide/retrying-failing-jobs)
+O retry atual tem cinco tentativas totais, backoff exponencial iniciado em um segundo e jitter de 50%. Entradas e conflitos permanentes usam `UnrecoverableError`. O conjunto `failed` do BullMQ mantém os jobs terminais para investigação e redrive. A operação reutiliza o job e seu identificador original. [BullMQ retries](https://docs.bullmq.io/guide/retrying-failing-jobs)
 
-O encerramento gracioso permite que jobs ativos terminem durante `close`; não há timeout de negócio forçado, pois interromper uma operação sem cancelamento cooperativo poderia deixá-la parcialmente executada. [BullMQ graceful shutdown](https://docs.bullmq.io/guide/workers/graceful-shutdown)
+O encerramento gracioso fecha o consumidor antes do pool Postgres e aguarda os jobs ativos. A configuração do pool limita a abertura da conexão a 3 segundos e define timeout de 5 segundos por statement. [BullMQ graceful shutdown](https://docs.bullmq.io/guide/workers/graceful-shutdown)
 
-## Política a definir
+## Capacidade e recuperação
 
-- Medir throughput, latência e memória para calibrar `WORKER_CONCURRENCY`; definir backpressure de entrada com base na capacidade sustentável do worker.
-- Tornar número de tentativas e backoff configuráveis; classificar erros do domínio como transitórios ou permanentes.
-- Criar DLQ dedicada, retenção, redrive manual e trilha de auditoria; hoje falhas esgotadas permanecem no conjunto `failed` do BullMQ.
-- Definir timeout e cancelamento cooperativo para handlers com efeitos externos.
-- Implementar idempotência do efeito de negócio em persistência durável; a idempotência de admissão por `jobId` não torna o handler exatamente uma vez.
-- A persistência Redis deve ser escolhida com RPO explícito: AOF `everysec` pode perder cerca de um segundo de gravações após falha abrupta; `always` é mais durável e tem custo de desempenho. [Redis persistence](https://redis.io/docs/latest/management/persistence/)
-- Reequilíbrio de jobs stalled após queda e limites operacionais para jobs de longa duração.
-- Segurança de conexão, autenticação, TLS e limites de memória do Redis.
+- O Compose limita a memória dos dados do Redis a 512 MiB com `noeviction`. Monitore memória, profundidade e idade da fila. Comece a investigar com 70% do limite e dimensione com o payload real, incluindo jobs concluídos e falhos, stream de eventos e chaves do limitador. A margem é para operação local. O benchmark documenta o custo observado apenas com seu payload de teste.
+- Se o backlog crescer continuamente, reduza o ritmo dos produtores ou aumente o consumo conforme a capacidade do Postgres. Preserve os jobs dentro da janela de retenção durante investigação de incidentes.
+- AOF `everysec` pode perder cerca de um segundo de gravações numa falha abrupta típica. Para produção, defina o RPO/RTO com testes de restauração e failover. Se o produtor perder a resposta ou precisar reenviar após uma interrupção, preserve o `eventId` e o envelope originais. [Redis persistence](https://redis.io/docs/latest/management/persistence/)
 
-## Critérios de conclusão
+## Operação local
 
-- Mensagem aceita pela API sobrevive ao reinício da aplicação dentro da garantia definida.
-- Worker idempotente com efeito persistido e concorrência configurável, ajustada por evidência de carga.
-- Erros transitórios e permanentes têm políticas distintas; falhas permanentes chegam a DLQ com redrive auditável.
-- Runbook local e operacional documentado.
+Com Redis ativo e o build gerado, `npm run queue:ops -- failed` lista os 50 jobs falhos mais recentes. Corrija a causa antes de usar `npm run queue:ops -- redrive <eventId> "referência do incidente"`. A operação registra a solicitação no log do job, reinicia os contadores de tentativas e emite o resultado em JSON. Guarde essa saída no sistema operacional de auditoria se precisar de um histórico além da retenção do job. Para um envelope inválido, envie uma correção com um novo `eventId`.
 
-## Como executar localmente
-
-```bash
-docker compose up -d redis
-npm run start:worker:dev
-```
-
-O processo do worker inicia sem endpoint HTTP próprio e aguarda jobs na fila. A API de ingestão já pode publicar; o handler continua demonstrativo e não deve ser apresentado como processamento de negócio persistido.
+Execute `npm run queue:ops -- prune` periodicamente se a fila puder ficar ociosa. Cada execução remove até 1.000 concluídos vencidos e 1.000 falhos vencidos. Programe a frequência pelo volume e acompanhe a saída para detectar quando os lotes precisam rodar mais vezes.

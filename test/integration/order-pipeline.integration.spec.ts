@@ -1,0 +1,234 @@
+import 'reflect-metadata';
+import * as assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { getQueueToken } from '@nestjs/bullmq';
+import { INestApplication, INestApplicationContext } from '@nestjs/common';
+import { NestFactory } from '@nestjs/core';
+import { Queue } from 'bullmq';
+import { PermanentEventError } from '../../src/events/application/event-processor.port';
+import { IngestEventDto } from '../../src/events/dto/ingest-event.dto';
+import { EVENT_QUEUE_NAME } from '../../src/events/queue/event-queue.constants';
+import { migrate } from '../../src/persistence/migrate';
+import { PostgresEventStore } from '../../src/persistence/postgres-event-store';
+import { PostgresPool } from '../../src/persistence/postgres-pool';
+
+const apiKey = 'order-pipeline-producer-test-key-0001';
+const metricsToken = 'order-pipeline-metrics-test-token-0001';
+const exec = promisify(execFile);
+
+describe('order projection with the real API, BullMQ worker and Postgres', () => {
+  let app: INestApplication | undefined;
+  let worker: INestApplicationContext | undefined;
+  let pool: PostgresPool | undefined;
+  let queue: Queue | undefined;
+  let baseUrl: string;
+  const eventIds: string[] = [];
+  let failAfterCommit: string | undefined;
+  let rejectUntilRedrive: string | undefined;
+
+  before(async () => {
+    process.env.NODE_ENV = 'test';
+    process.env.INGEST_API_KEY = apiKey;
+    process.env.METRICS_BEARER_TOKEN = metricsToken;
+    pool = new PostgresPool();
+    await migrate(pool);
+
+    const { createApp } = await import('../../src/create-app');
+    const { loadAppConfig } = await import('../../src/config/app-config');
+    const { EventsWorkerModule } =
+      await import('../../src/events/workers/events-worker.module');
+    app = await createApp(loadAppConfig(), false);
+    await app.listen(0, '127.0.0.1');
+    baseUrl = await app.getUrl();
+    queue = app.get(getQueueToken(EVENT_QUEUE_NAME));
+    worker = await NestFactory.createApplicationContext(EventsWorkerModule, {
+      logger: false,
+    });
+    const store = worker.get(PostgresEventStore);
+    const processEvent = store.process.bind(store);
+    store.process = async (event) => {
+      if (event.eventId === rejectUntilRedrive)
+        throw new PermanentEventError('Simulated permanent failure.');
+      await processEvent(event);
+      if (event.eventId === failAfterCommit) {
+        failAfterCommit = undefined;
+        throw new Error(
+          'Simulated failure after commit and before BullMQ acknowledgement.',
+        );
+      }
+    };
+  });
+
+  after(async () => {
+    try {
+      await worker?.close();
+      for (const eventId of eventIds) {
+        await (await queue?.getJob(eventId))?.remove();
+      }
+      await pool?.query(
+        'delete from order_projection where event_id = any($1::text[])',
+        [eventIds],
+      );
+      await pool?.query(
+        'delete from processed_events where event_id = any($1::text[])',
+        [eventIds],
+      );
+    } finally {
+      await app?.close();
+      await pool?.end();
+    }
+  });
+
+  function orderEvent(orderId = `order-${randomUUID()}`): IngestEventDto {
+    const eventId = randomUUID();
+    eventIds.push(eventId);
+    return {
+      eventId,
+      eventType: 'order.created',
+      schemaVersion: 1,
+      occurredAt: new Date().toISOString(),
+      payload: { orderId, totalCents: 4200 },
+    };
+  }
+
+  function post(event: IngestEventDto) {
+    return fetch(`${baseUrl}/events`, {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${apiKey}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(event),
+    });
+  }
+
+  async function waitForJob(eventId: string, state: 'completed' | 'failed') {
+    for (let attempt = 0; attempt < 160; attempt += 1) {
+      const job = await queue?.getJob(eventId);
+      if (job && (await job.getState()) === state) return job;
+      await delay(50);
+    }
+    throw new Error(`Job did not become ${state}: ${eventId}`);
+  }
+
+  it('survives redelivery after commit, exposes the projection and counts admissions', async () => {
+    const event = orderEvent();
+    failAfterCommit = event.eventId;
+    assert.equal((await post(event)).status, 202);
+    assert.equal((await post(event)).status, 202);
+    assert.equal(
+      (await post({ ...event, payload: { ...event.payload, totalCents: 1 } }))
+        .status,
+      409,
+    );
+    const job = await waitForJob(event.eventId, 'completed');
+    assert.equal(job.attemptsMade, 2);
+    assert.deepEqual(job.opts.removeOnComplete, { age: 604800 });
+    assert.deepEqual(job.opts.removeOnFail, { age: 2592000 });
+
+    const orderUrl = `${baseUrl}/orders/${event.payload.orderId}`;
+    assert.equal((await fetch(orderUrl)).status, 401);
+    const order = await fetch(orderUrl, {
+      headers: { authorization: `Bearer ${apiKey}` },
+    });
+    assert.equal(order.status, 200);
+    assert.deepEqual(await order.json(), {
+      ...event.payload,
+      eventId: event.eventId,
+      occurredAt: event.occurredAt,
+    });
+
+    const durableState = await pool?.query(
+      `select
+        (select count(*)::int from processed_events where event_id = $1) as receipts,
+        (select count(*)::int from order_projection where event_id = $1) as orders`,
+      [event.eventId],
+    );
+    assert.deepEqual(durableState?.rows[0], { receipts: 1, orders: 1 });
+
+    const scrape = await fetch(`${baseUrl}/metrics`, {
+      headers: { authorization: `Bearer ${metricsToken}` },
+    });
+    assert.equal(scrape.status, 200);
+    const exposition = await scrape.text();
+    for (const outcome of ['accepted', 'duplicate', 'conflict']) {
+      assert.match(
+        exposition,
+        new RegExp(`hteda_event_admissions_total\\{outcome="${outcome}"\\} 1`),
+      );
+    }
+
+    const conflictingOrder = orderEvent(String(event.payload.orderId));
+    assert.equal((await post(conflictingOrder)).status, 202);
+    assert.equal(
+      (await waitForJob(conflictingOrder.eventId, 'failed')).attemptsMade,
+      1,
+    );
+    const rolledBack = await pool?.query(
+      'select 1 from processed_events where event_id = $1',
+      [conflictingOrder.eventId],
+    );
+    assert.equal(rolledBack?.rowCount, 0);
+  });
+
+  it('lists a permanent failure and redrives it with an audit trail', async () => {
+    const event = orderEvent();
+    rejectUntilRedrive = event.eventId;
+    assert.equal((await post(event)).status, 202);
+    assert.equal((await waitForJob(event.eventId, 'failed')).attemptsMade, 1);
+    const cli = resolve(__dirname, '../../src/events/queue/queue-ops.js');
+    const failed = await exec(process.execPath, [cli, 'failed']);
+    assert.ok(
+      JSON.parse(failed.stdout).some(
+        (item: { jobId: string }) => item.jobId === event.eventId,
+      ),
+    );
+
+    rejectUntilRedrive = undefined;
+    const result = await exec(process.execPath, [
+      cli,
+      'redrive',
+      event.eventId,
+      'Simulated incident resolved',
+    ]);
+    assert.match(result.stdout, /queue\.redrive\.accepted/);
+    assert.equal(
+      (await waitForJob(event.eventId, 'completed')).attemptsMade,
+      1,
+    );
+    const audit = await queue?.getJobLogs(event.eventId);
+    assert.match(audit?.logs[0] ?? '', /Simulated incident resolved/);
+  });
+
+  it('keeps the original projection after the Redis job is removed', async () => {
+    const event = orderEvent();
+    assert.equal((await post(event)).status, 202);
+    await (await waitForJob(event.eventId, 'completed')).remove();
+
+    assert.equal((await post(event)).status, 202);
+    await (await waitForJob(event.eventId, 'completed')).remove();
+
+    const changedEvent = {
+      ...event,
+      payload: { ...event.payload, totalCents: 23 },
+    };
+    assert.equal((await post(changedEvent)).status, 202);
+    const conflict = await waitForJob(event.eventId, 'failed');
+    assert.equal(conflict.attemptsMade, 1);
+    assert.equal(
+      conflict.failedReason,
+      'Event ID already processed with different content.',
+    );
+
+    const stored = await pool?.query(
+      'select total_cents::text from order_projection where event_id = $1',
+      [event.eventId],
+    );
+    assert.deepEqual(stored?.rows, [{ total_cents: '4200' }]);
+  });
+});

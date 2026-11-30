@@ -35,10 +35,21 @@ npm run test:redis
 docker compose down
 ```
 
+A suíte ponta a ponta sobe o `AppModule` e o módulo real do worker e usa Postgres e Redis. Ela exercita a leitura autenticada da projeção, uma falha após o commit, o contador de admissões no scrape, rollback de conflito de pedido, redrive auditável e reenvio após remoção do job no Redis. Use serviços locais dedicados ao teste.
+
+```bash
+docker compose up -d --wait
+npm run build
+npm run db:migrate
+npm run test:e2e
+```
+
+O GitHub Actions roda lint, build e as três suítes em pushes e pull requests.
+
 ## Limites conhecidos
 
 Os testes HTTP abrem a aplicação em uma porta efêmera de loopback; em ambientes isolados, a execução precisa permitir bind local. A suíte de integração requer também o Redis do Compose. A falha do storage do limitador é coberta em HTTP por um fake determinístico; ainda falta reproduzir indisponibilidade real do Redis nesse cenário.
 
-Os testes simulam um proxy local confiável; os CIDRs e a sanitização de headers ainda precisam ser definidos para a topologia concreta de produção. O handler do worker é demonstrativo, sem persistência de domínio. A suíte não estabelece benchmark de throughput; performance será medida quando o processamento real estiver implementado.
+Os testes simulam um proxy local confiável. A topologia de produção ainda precisa definir os CIDRs e a sanitização de headers. O [benchmark](benchmark.md) mede throughput com um processo de API e um de worker.
 
 O script Lua é copiado para `dist` pelo Nest CLI. A integração valida limite `429`, `Retry-After`, incremento concorrente, expiração da janela e fail-closed após perda do Redis. Build e lint sozinhos não validam a semântica do script.

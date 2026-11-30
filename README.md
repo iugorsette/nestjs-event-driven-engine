@@ -4,7 +4,7 @@ Um motor de processamento de eventos em construção com NestJS e TypeScript. O 
 
 ## Estado atual
 
-A base atual inclui o bootstrap NestJS, probes `/health/live` e `/health/ready` (com `/health` mantido como alias de liveness), `POST /events`, autenticação de produtor, rate limiting compartilhado via Redis, validação defensiva de HTTP, logs JSON com correlação por requisição, adapter de admissão BullMQ/Redis e um worker consumidor em processo separado. A persistência de domínio ainda será implementada; o handler atual é demonstrativo e não grava efeitos de negócio.
+A API NestJS recebe eventos autenticados em `POST /events` e os publica no BullMQ/Redis. Um worker separado processa `order.created` e grava a projeção e o registro de idempotência na mesma transação em Postgres. A projeção fica disponível em `GET /orders/:orderId`. A API também expõe probes de saúde, logs JSON correlacionados e métricas Prometheus.
 
 ## Requisitos
 
@@ -14,9 +14,11 @@ A base atual inclui o bootstrap NestJS, probes `/health/live` e `/health/ready` 
 ## Executar localmente
 
 ```bash
-cp .env.example .env
-npm install
-docker compose up -d redis
+test -f .env || cp .env.example .env
+npm ci
+docker compose up -d --wait
+npm run build
+npm run db:migrate
 ```
 
 Configure `INGEST_API_KEY` no arquivo `.env` com uma chave gerada, por exemplo `openssl rand -hex 32`, e inicie a API:
@@ -29,9 +31,19 @@ Verifique `http://localhost:3000/health/live` para liveness e `/health/ready` pa
 
 Em outro terminal, inicie o consumidor com `npm run start:worker:dev`. Envie eventos com `POST /events` e `Authorization: Bearer <INGEST_API_KEY>`; a API responde `202` depois de confirmar a publicação no Redis.
 
-Para executar a suíte automatizada, use `npm test`. Ela compila o TypeScript dos testes em uma pasta temporária ignorada pelo Git e usa o test runner nativo do Node.
+Envie um pedido e consulte a projeção assim que o worker processar o evento. Enquanto estiver na fila, a consulta pode responder `404`.
 
-Para validar a integração com Redis real, use `npm run test:redis` depois de subir o serviço local.
+```bash
+ORDER_ID="ord-$(node -p "crypto.randomUUID()")"
+EVENT_ID="$(node -p "crypto.randomUUID()")"
+curl -i http://localhost:3000/events \
+  -H "Authorization: Bearer $INGEST_API_KEY" \
+  -H 'Content-Type: application/json' \
+  -d "{\"eventId\":\"$EVENT_ID\",\"eventType\":\"order.created\",\"schemaVersion\":1,\"occurredAt\":\"$(date -u +%FT%TZ)\",\"payload\":{\"orderId\":\"$ORDER_ID\",\"totalCents\":4200}}"
+curl -i -H "Authorization: Bearer $INGEST_API_KEY" "http://localhost:3000/orders/$ORDER_ID"
+```
+
+Use `npm test` para a suíte padrão, `npm run test:redis` para a integração com Redis e `npm run test:e2e` para o fluxo API → Redis → worker → Postgres, incluindo reentrega após commit e redrive.
 
 O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noeviction`. Essa configuração é para desenvolvimento e pode perder até cerca de um segundo de gravações em uma falha abrupta; ajuste persistência, memória e replicação para o RPO/RTO do ambiente de produção.
 
@@ -44,6 +56,8 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `CORS_ORIGINS` | Origens HTTP(S) exatas, separadas por vírgula e sem caminho | vazio |
 | `TRUSTED_PROXY_CIDRS` | IPs/CIDRs dos proxies reversos confiáveis | vazio (não confia em proxy) |
 | `REDIS_URL` | URL `redis://` local ou `rediss://` com TLS em produção | `redis://localhost:6379/0` |
+| `DATABASE_URL` | URL Postgres. Em produção, configure a credencial e `sslmode=verify-full` | `postgresql://hteda:hteda@127.0.0.1:5432/hteda` |
+| `INGEST_RATE_LIMIT_PER_MINUTE` | Cota por IP para `POST /events` | `30` |
 | `WORKER_CONCURRENCY` | Limite de jobs simultâneos por processo worker (1 a 100) | `5` |
 | `INGEST_API_KEY` | Segredo do produtor, obrigatório para a API em produção e com 32 a 256 caracteres imprimíveis | não definido |
 | `INGEST_API_KEY_PREVIOUS` | Chave anterior aceita durante uma rotação gradual | não definido |
@@ -60,4 +74,5 @@ Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`
 - [Roadmap de implementação](docs/roadmap.md)
 - [Catálogo de features atuais e planejadas](docs/features/README.md)
 - [Observabilidade operacional e métricas](docs/features/observability.md)
+- [Benchmark reproduzível e resultados locais](docs/benchmark.md)
 

@@ -17,6 +17,7 @@ const metricLabels = {
     "/health/live",
     "/health/ready",
     "/events",
+    "/orders/:orderId",
     "unmatched",
   ] as const,
   statusClasses: ["1xx", "2xx", "3xx", "4xx", "5xx", "other"] as const,

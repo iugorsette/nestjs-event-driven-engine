@@ -15,6 +15,7 @@ import {
 } from './application/event-admission.port';
 import { IngestEventDto } from './dto/ingest-event.dto';
 import { ProducerApiKeyGuard } from '../security/producer-api-key.guard';
+import { loadIngestRateLimit } from '../config/app-config';
 
 @Controller('events')
 @UseGuards(ProducerApiKeyGuard)
@@ -23,7 +24,7 @@ export class EventsController {
 
   @Post()
   @HttpCode(HttpStatus.ACCEPTED)
-  @Throttle({ default: { limit: 30, ttl: 60_000, blockDuration: 60_000 } })
+  @Throttle({ default: { limit: loadIngestRateLimit(), ttl: 60_000, blockDuration: 60_000 } })
   async ingest(
     @Body() event: IngestEventDto,
   ): Promise<{ eventId: string; status: 'accepted' }> {

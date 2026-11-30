@@ -20,7 +20,7 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - [x] Validar o limite no ponto exato de 256 KiB e acima dele.
 - [x] Definir `eventId` como identidade de idempotência e conflito para envelope diferente.
 - [x] Criar caso de uso e porta de admissão sem dependência do broker.
-- [ ] Definir duração da retenção idempotente e política de limpeza dos jobs.
+- [x] Reter jobs concluídos por 7 dias e falhos por 30 dias, com expurgo manual para filas ociosas.
 - [ ] Revisar o RPO Redis antes de prometer a aceitação como sem perda.
 - [x] Publicar somente após confirmação da fila; retornar `202`, `409` para conflito e `503` quando fila indisponível.
 - [x] Expor `POST /events` com DTO estrito e autenticação Bearer.
@@ -41,18 +41,19 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 
 - [x] Adicionar adapter BullMQ, fila Redis local com AOF e ID de job determinístico.
 - [x] Implementar consumidor NestJS em processo separado, validar novamente os jobs, configurar concorrência por processo, retries com backoff/jitter e shutdown gracioso.
-- [x] Registrar handler de demonstração sem efeitos de negócio persistentes, deixando esse limite explícito para o portfólio.
-- [ ] Definir retenção de deduplicação, RPO Redis e política de capacidade antes de habilitar processamento contínuo.
-- [ ] Implementar DLQ com redrive/auditoria, timeout cooperativo e classificação configurável de falhas.
-- [ ] Implementar idempotência durável dos efeitos de processamento após escolher a persistência.
-- [x] Manter Redis Compose e instruções para executar API e worker localmente.
+- [x] Processar `order.created` com projeção Postgres, recibo idempotente e leitura HTTP autenticada.
+- [x] Implementar redrive auditável pelo conjunto `failed`, com distinção entre falhas permanentes e transitórias.
+- [x] Documentar retenção, capacidade e RPO do Redis local. Medir duas configurações do worker com o processamento persistente.
+- [x] Manter Redis e Postgres no Compose e instruções para executar API e worker localmente.
+- [ ] Definir capacidade, RPO/RTO e limites de recuperação para a topologia real de produção.
+- [ ] Projetar cancelamento cooperativo para futuros handlers com integrações externas.
 - Após concluir workers e idempotência, documentar estratégia de deploy e escala em AWS (ECS) e GCP, incluindo serviços separados para API/consumidores, Redis gerenciado, autoscaling, observabilidade e trade-offs. Manter implantação cloud fora do escopo do portfólio enquanto houver custo recorrente sem necessidade demonstrativa.
 
-## 6. Persistência — em aberto
+## 6. Persistência — em andamento
 
-- Escolher banco após definir formato dos eventos, retenção e padrões de consulta.
-- Documentar migrações, índices, retenção, criptografia e política de acesso.
-- Resolver atomicidade entre gravação de domínio e publicação (por exemplo, avaliar outbox se o fluxo exigir consistência entre banco e fila).
+- [x] Adotar Postgres para a projeção inicial, com migração e efeito idempotente na mesma transação.
+- [ ] Definir backup, restauração e ciclo de retenção dos recibos conforme o domínio e os requisitos de replay.
+- [ ] Avaliar outbox quando houver publicação derivada da transação do worker.
 
 ## 7. Observabilidade operacional — em andamento
 
@@ -66,7 +67,8 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 ## 8. Endurecimento e publicação — planejado
 
 - Rever limites HTTP, timeouts, CORS, proxy, dependências e gestão de segredos.
-- Automatizar verificações de qualidade e segurança.
+- [x] Automatizar lint, build e testes com Redis e Postgres no GitHub Actions.
+- [ ] Automatizar verificações de segurança.
 - Documentar implantação, operação, recuperação e limites conhecidos.
 - Completar o desenho de produção em nuvem após fechar requisitos de RPO/RTO, retenção, capacidade, segurança e orçamento; não provisionar recursos pagos como requisito para concluir o portfólio.
 

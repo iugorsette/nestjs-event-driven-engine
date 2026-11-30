@@ -5,20 +5,15 @@
 - [Bootstrap e configuração segura](#bootstrap-e-configuração-segura)
 - [Health endpoint](#health-endpoint)
 - [Logging HTTP correlacionado](#logging-http-correlacionado)
+- [Fila e workers](queue-and-workers.md) (retenção, retry, recuperação de falhas e operação)
+- [Persistência](persistence.md) (projeção de pedidos e idempotência durável)
 
 ## Em implementação
 
-- [Contrato de ingestão de eventos](event-ingestion.md) (`POST /events`, cobertura HTTP e integração básica com Redis implementados; retenção durável pendente)
-- [Fila e workers](queue-and-workers.md) (adapter e consumidor implementados; DLQ/idempotência de negócio pendentes)
+- [Contrato de ingestão de eventos](event-ingestion.md) (`POST /events`, deduplicação em Redis e integração HTTP)
 - [Rate limiting distribuído](rate-limiting.md) (limites, proxy configurável por CIDR e rotação global gradual implementados; parâmetros de produção dependem da topologia)
 
-## Em implementação
-
 - [Observabilidade operacional](observability.md) (métricas iniciais da API implementadas; instrumentação de workers e tracing pendentes)
-
-## Planejado
-
-- [Persistência](persistence.md)
 
 ## Bootstrap e configuração segura
 

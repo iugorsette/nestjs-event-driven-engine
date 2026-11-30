@@ -2,7 +2,7 @@
 
 ## Objetivo
 
-O serviço receberá eventos via HTTP, confirmará a aceitação quando eles estiverem protegidos contra perda, e os processará em workers assíncronos. A arquitetura será construída em etapas para tornar explícitos os limites de entrega, falha e recuperação.
+O serviço recebe eventos via HTTP, confirma a publicação no Redis e executa efeitos persistentes em workers assíncronos.
 
 ## Fluxo HTTP implementado hoje
 
@@ -16,10 +16,12 @@ flowchart LR
   Nest --> Events[POST /events]
   Events --> Auth[Bearer key + rate limit Redis]
   Auth --> Queue[BullMQ / Redis]
+  Nest --> Orders[GET /orders/:orderId]
+  Orders --> Postgres[Postgres]
   Nest --> Logs[Logger JSON]
 ```
 
-`GET /health` e `GET /health/live` verificam liveness do processo. `GET /health/ready` verifica acesso ao Redis por meio da fila BullMQ e do storage de rate limit. `POST /events` usa DTO estrito, autenticação Bearer, rate limit Redis compartilhado e o caso de uso de admissão. Ainda não há persistência de domínio nem a probe verifica presença de workers.
+`GET /health` e `GET /health/live` verificam liveness do processo. `GET /health/ready` verifica o Redis da fila e do rate limiter. `POST /events` usa DTO estrito e autenticação Bearer. `GET /orders/:orderId` usa a mesma credencial para consultar a projeção e responde `503` quando o Postgres está indisponível.
 
 ## Fluxo assíncrono implementado até aqui
 
@@ -27,17 +29,18 @@ flowchart LR
 flowchart LR
   Admission[Use case de admissão] --> Queue[BullMQ / Redis AOF]
   Queue --> Worker[Worker NestJS standalone]
-  Worker --> Handler[Handler de demonstração]
+  Worker --> Handler[Processador de eventos]
+  Handler --> Database[Postgres: recibo e projeção]
   Gateway[API NestJS] -. registra produtor da fila .-> Queue
   Gateway -. logs .-> Obs[Observabilidade]
   Worker -. logs .-> Obs
 ```
 
-O consumidor tem limite de concorrência por processo, revalida os jobs e aplica o handler de demonstração. O `202 Accepted` indica confirmação da fila, não conclusão do worker nem garantia de perda zero. A configuração local usa AOF com `appendfsync everysec`, que admite perda de até cerca de um segundo em falha abrupta; o perfil de produção depende do RPO requerido.
+O consumidor limita a concorrência, revalida os jobs e grava o recibo de idempotência e a projeção de pedidos na mesma transação. O `202 Accepted` indica confirmação da fila. A configuração local usa AOF com `appendfsync everysec`, que admite perda de até cerca de um segundo em falha abrupta típica.
 
-O processo do worker inicia com `npm run start:worker:dev` e pode ser escalado separadamente da API. `WORKER_CONCURRENCY` limita jobs ativos por processo, não globalmente. Com várias réplicas, a concorrência agregada e a pressão em Redis/dependências crescem; valores devem vir de medições, não de uma alegação de throughput sem benchmark.
+O processo do worker inicia com `npm run start:worker:dev` e pode ser escalado separadamente da API. `WORKER_CONCURRENCY` limita jobs ativos por processo. Com várias réplicas, a concorrência agregada e a pressão no Redis e no Postgres crescem. O [benchmark local](benchmark.md) compara duas configurações de concorrência.
 
-O `POST /events` exige `Authorization: Bearer <INGEST_API_KEY>`. Uma chave atual e uma chave anterior podem ser aceitas em paralelo durante a rotação; ainda não há identidade individual nem autorização multi-tenant. O rate limit usa 30 requisições por IP em 60 segundos, com bloqueio de 60 segundos. O contador Lua é atômico e compartilhado pelo Redis. A janela fixa pode permitir rajadas nos limites entre janelas; essa escolha inicial deve ser reavaliada com tráfego medido.
+O `POST /events` exige `Authorization: Bearer <INGEST_API_KEY>`. Uma chave atual e uma chave anterior podem ser aceitas em paralelo durante a rotação. `INGEST_RATE_LIMIT_PER_MINUTE` define a cota por IP em 60 segundos, com padrão de 30 e bloqueio de 60 segundos. O contador Lua é atômico e compartilhado pelo Redis.
 
 O storage do rate limit falha fechado: se Redis não conseguir contar a chamada, a API retorna `503`. Por padrão, Express não confia em proxy e usa o endereço do socket. `TRUSTED_PROXY_CIDRS` permite usar `X-Forwarded-For` somente quando a conexão vem de um IP/CIDR explicitamente confiável; o proxy de borda também precisa remover ou substituir cabeçalhos encaminhados enviados pelo cliente. Nunca configure CIDRs universais.
 
@@ -87,7 +90,7 @@ Controller e aplicação dependem de uma abstração de admissão; a API não co
 
 ## Propriedades arquiteturais a preservar
 
-- Responder `202 Accepted` somente depois de a fila confirmar que a mensagem está durável.
+- Responder `202 Accepted` somente depois de a fila confirmar a publicação no Redis.
 - Projetar consumidores para entrega pelo menos uma vez; não prometer processamento exatamente uma vez.
 - Tornar efeitos dos workers idempotentes para tolerar redelivery e retries.
 - Usar `eventId` como identidade estável do evento; comparar fingerprint SHA-256 do envelope canônico para distinguir retry idêntico de reutilização conflitante do ID.
@@ -105,6 +108,7 @@ Controller e aplicação dependem de uma abstração de admissão; a API não co
 | `src/events/dto/` | Contratos versionados e validação estrita dos eventos de entrada. |
 | `src/events/application/` | Caso de uso e porta para admissão idempotente desacoplada do broker. |
 | `src/events/queue/` | Adapter BullMQ que grava o envelope e fingerprint no job Redis usando `eventId` como `jobId`. |
+| `src/persistence/` | Pool, migração Postgres, recibo de processamento e projeção de pedidos. |
 | `src/config/app-config.ts` | Valida e transforma variáveis de ambiente. |
 | `src/app.module.ts` | Registra controllers e middleware de contexto. |
 | `src/app.controller.ts` | Endpoint mínimo de health. |

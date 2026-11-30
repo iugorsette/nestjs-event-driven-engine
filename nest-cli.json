@@ -9,6 +9,10 @@
       {
         "include": "**/*.lua",
         "watchAssets": true
+      },
+      {
+        "include": "**/*.sql",
+        "watchAssets": true
       }
     ]
   }
