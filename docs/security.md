@@ -10,20 +10,22 @@ Este documento distingue controles já configurados de controles planejados. Con
 | HPP | Implementado | Normaliza parâmetros HTTP duplicados conforme o middleware `hpp`. | O comportamento de parâmetros repetidos deve ser coberto quando filtros de eventos existirem. |
 | ValidationPipe | Implementado globalmente | Transforma DTOs e rejeita propriedades desconhecidas; o `POST /events` e seus testes exercitam esse fluxo. | Novos endpoints precisam declarar DTOs e manter allowlists estritas. |
 | CORS | Implementado por allowlist | Aceita somente as origens configuradas em `CORS_ORIGINS`; lista vazia desativa CORS. | CORS é uma política de navegador, não autenticação nem proteção contra chamadas diretas à API. |
-| Configuração | Implementado | Rejeita ambiente, porta, origens CORS, CIDRs de proxy, URL Redis e formato das chaves de ingestão inválidos; exige `rediss://` para Redis em produção e chave atual para a API em produção. | Senhas Redis e chaves de produtor devem ficar em secret manager; não colocar credenciais em `.env` versionado. |
+| Configuração | Implementado | Valida ambiente, porta, CORS, CIDRs, conexões e chaves. Em produção exige Redis via `rediss://`, Postgres com `sslmode=verify-full` e chave atual na API. | Armazene segredos fora do Git. |
 | Limite de corpo | Implementado | O parser JSON rejeita corpos maiores que 256 KiB com `413`. | O limite ainda é constante de código; revisar com payloads reais antes de produção. |
 | Redis | Implementado localmente | Compose usa volume, AOF, `appendfsync everysec` e `noeviction`. | O perfil local admite cerca de 1 s de perda abrupta e tem teto de memória de 512 MiB. |
 | Logs | Implementado | Gera ID no servidor e evita registrar URL, query, headers e corpo nos eventos HTTP. | Logs de aplicação futuros devem continuar removendo tokens, payloads sensíveis e dados pessoais. |
-| Autenticação de ingestão | Implementado | `POST /events` exige chave Bearer comparada em tempo constante; aceita a chave atual e, opcionalmente, a anterior para rotação gradual. | Chave compartilhada não oferece identidade por produtor ou revogação individual; guarde ambas em secret manager durante a rotação. |
-| Rate limiting | Implementado | `@nestjs/throttler` usa storage Redis compartilhado, com 30 chamadas por minuto por IP e fail-closed (`503`) se o Redis falhar. Express usa IP encaminhado somente quando o proxy de origem pertence a `TRUSTED_PROXY_CIDRS`. | Configure apenas os proxies reais e impeça acesso que contorne o proxy de borda; o limite usa janela fixa. |
-| Health probes | Implementado | Liveness não consulta dependências; readiness verifica Redis pela fila e pelo storage de rate limit. | Readiness não confirma worker ativo ou persistência de efeitos de negócio. |
+| Autenticação de produtor | Implementado | `POST /events` e `GET /orders/:orderId` exigem chave Bearer comparada em tempo constante, com suporte à chave anterior para rotação gradual. | A credencial é compartilhada. Acesso e revogação individuais dependem de uma política por produtor. |
+| Rate limiting | Implementado | O limite de ingestão é configurável e tem padrão de 30 chamadas por minuto por IP. Uma falha no storage Redis produz `503`. O Express usa IP encaminhado apenas de proxies confiáveis. | Configure `TRUSTED_PROXY_CIDRS` com os proxies reais e valide o caminho de rede até a API. |
+| Health probes | Implementado | Liveness verifica o processo. Readiness da ingestão consulta Redis pela fila e pelo rate limiter. | A capacidade do worker e do Postgres deve ser monitorada separadamente. |
+| Persistência | Implementado | A projeção em Postgres usa consultas parametrizadas e grava o efeito junto com o recibo de idempotência. | Separe credenciais de leitura, escrita e migração na implantação. |
+| Recuperação de jobs | Implementado | Jobs terminais ficam disponíveis para investigação e redrive com justificativa registrada. A deduplicação por fila segue a retenção e os recibos persistidos protegem o replay. | Guarde o registro operacional se a auditoria precisar superar a retenção do job. |
+| Observabilidade | Implementado | Scrapes Prometheus exigem Bearer, há regras de alerta testadas e o tracing OTLP é opcional. | Restrinja a coleta a rede privada e configure entrega de alertas e destino OTLP na topologia escolhida. |
 
-## Ainda não implementado
+## Pendências de produção
 
 - Autorização multi-tenant, credenciais individuais e rotação independente por produtor.
-- Política operacional completa de redelivery/DLQ e retenção de idempotência.
-- Persistência ou consultas SQL/NoSQL. Não há sanitização de consulta a implementar até a escolha de um armazenamento.
-- Tracing distribuído e alertas operacionais. Os endpoints Prometheus da API e do worker usam token Bearer. O listener do worker é opcional e tem bind local por padrão.
+- Política de retenção e backup dos recibos dimensionada ao volume e à janela de replay.
+- Verificações automatizadas de dependências e revisão dos limites, timeouts e cabeçalhos na borda escolhida.
 
 ## Regras para as próximas etapas
 

@@ -16,6 +16,7 @@
     "db:migrate": "node dist/persistence/migrate.js",
     "queue:ops": "node dist/events/queue/queue-ops.js",
     "benchmark": "node scripts/benchmark.cjs",
+    "drill:recovery": "node scripts/recovery-drill.cjs",
     "start": "nest start --env-file .env",
     "start:dev": "nest start --watch --env-file .env",
     "start:worker": "nest start --entryFile worker --env-file .env",

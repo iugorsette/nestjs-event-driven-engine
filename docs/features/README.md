@@ -5,15 +5,12 @@
 - [Bootstrap e configuração segura](#bootstrap-e-configuração-segura)
 - [Health endpoint](#health-endpoint)
 - [Logging HTTP correlacionado](#logging-http-correlacionado)
+- [Contrato de ingestão de eventos](event-ingestion.md) (`POST /events`, deduplicação em Redis e integração HTTP)
+- [Rate limiting distribuído](rate-limiting.md) (cota configurável, proxy confiável por CIDR e rotação gradual)
 - [Fila e workers](queue-and-workers.md) (retenção, retry, recuperação de falhas e operação)
 - [Persistência](persistence.md) (projeção de pedidos e idempotência durável)
-
-## Em implementação
-
-- [Contrato de ingestão de eventos](event-ingestion.md) (`POST /events`, deduplicação em Redis e integração HTTP)
-- [Rate limiting distribuído](rate-limiting.md) (limites, proxy configurável por CIDR e rotação global gradual implementados; parâmetros de produção dependem da topologia)
-
-- [Observabilidade operacional](observability.md) (métricas da API e dos workers, correlação por requisição e consultas PromQL)
+- [Observabilidade operacional](observability.md) (métricas, alertas Prometheus e tracing OpenTelemetry)
+- [Ensaio de recuperação](../recovery.md) (queda de worker, restauração e replay)
 
 ## Bootstrap e configuração segura
 
@@ -23,10 +20,10 @@ Detalhes e limites: [segurança](../security.md) e [arquitetura](../architecture
 
 ## Health endpoint
 
-**Estado: implementado.** `GET /health` e `GET /health/live` indicam que o processo HTTP está respondendo. `GET /health/ready` verifica acesso ao Redis da fila e do rate limiter e responde `503` se uma dessas dependências não estiver disponível. Readiness não afirma que há workers ativos ou persistência de domínio.
+**Estado: implementado.** `GET /health` e `GET /health/live` indicam que o processo HTTP está respondendo. `GET /health/ready` verifica o Redis da fila e do rate limiter e responde `503` se a checagem falhar. A rota de consulta a pedidos responde `503` quando o Postgres está indisponível.
 
 ## Logging HTTP correlacionado
 
 **Estado: implementado.** Cada requisição ganha um UUID gerado pelo servidor, devolvido no header `x-request-id`. Os logs de início e conclusão são JSON e contêm método, status e duração. URL, query string, headers e corpo não são registrados por esse middleware.
 
-O logger complementa as métricas iniciais descritas em [observabilidade operacional](observability.md); tracing distribuído permanece planejado.
+O worker reutiliza o `requestId` original nos retries. Com tracing habilitado, os logs da ingestão e do processamento incluem o mesmo `traceId`. [Observabilidade](observability.md)

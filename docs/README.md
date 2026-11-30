@@ -8,7 +8,8 @@ Esta documentação explica o que o sistema faz hoje, por que as decisões foram
 - [Segurança](security.md): controles presentes, ameaças mitigadas e lacunas conhecidas.
 - [Testes](testing.md): comandos disponíveis e o comportamento coberto pela suíte.
 - [Benchmark](benchmark.md): execução reproduzível com resultados de admissão e processamento.
-- [Roadmap](roadmap.md): etapas de desenvolvimento e critérios para considerar cada uma pronta.
+- [Recuperação](recovery.md): queda do worker, recuperação de jobs e restauração verificada.
+- [Roadmap](roadmap.md): implementação validada e lacunas para produção.
 - [Features](features/README.md): documentação funcional das capacidades atuais e planejadas.
 
 ## Como ler o estado das features

@@ -1,10 +1,10 @@
 # High-Throughput Event-Driven Engine
 
-Um motor de processamento de eventos em construção com NestJS e TypeScript. O projeto documenta as decisões e limites de cada etapa para demonstrar engenharia voltada a resiliência, segurança, observabilidade e processamento assíncrono.
+Motor de processamento assíncrono de eventos em NestJS e TypeScript, com execução local, benchmark e ensaio de recuperação reproduzíveis.
 
 ## Estado atual
 
-A API NestJS recebe eventos autenticados em `POST /events` e os publica no BullMQ/Redis. Um worker separado processa `order.created` e grava a projeção e o registro de idempotência na mesma transação em Postgres. A projeção fica disponível em `GET /orders/:orderId`. A API também expõe probes de saúde, logs JSON correlacionados e métricas Prometheus.
+A API recebe eventos autenticados em `POST /events` e os publica no BullMQ/Redis, com limitação de tráfego, deduplicação e retenção. Um worker separado processa `order.created` e grava a projeção e o registro de idempotência na mesma transação em Postgres. A projeção fica disponível em `GET /orders/:orderId`. A operação inclui redrive de jobs falhos, probes de saúde, logs correlacionados, métricas e alertas Prometheus e tracing opcional com OpenTelemetry.
 
 ## Requisitos
 
@@ -45,6 +45,8 @@ curl -i -H "Authorization: Bearer $INGEST_API_KEY" "http://localhost:3000/orders
 
 Use `npm test` para a suíte padrão, `npm run test:redis` para a integração com Redis e `npm run test:e2e` para o fluxo API → Redis → worker → Postgres, incluindo reentrega após commit e redrive.
 
+Após o build, `npm run drill:recovery` executa uma queda abrupta do worker, a recuperação dos jobs e a restauração do Postgres em um ambiente Docker descartável. O ensaio usa portas efêmeras e é independente do Compose local.
+
 O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noeviction`. Essa configuração é para desenvolvimento e pode perder até cerca de um segundo de gravações em uma falha abrupta; ajuste persistência, memória e replicação para o RPO/RTO do ambiente de produção.
 
 ## Configuração
@@ -81,4 +83,5 @@ O Postgres do Compose usa a porta `15432` no host e `5432` dentro do contêiner.
 - [Catálogo de features atuais e planejadas](docs/features/README.md)
 - [Observabilidade operacional e métricas](docs/features/observability.md)
 - [Benchmark reproduzível e resultados locais](docs/benchmark.md)
+- [Ensaio de recuperação e resultados](docs/recovery.md)
 
