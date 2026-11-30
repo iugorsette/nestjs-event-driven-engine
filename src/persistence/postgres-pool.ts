@@ -11,8 +11,7 @@ export class PostgresPool extends Pool implements OnApplicationShutdown {
       throw new Error('DATABASE_URL is required in production.');
     }
 
-    const connectionString =
-      configuredUrl ?? 'postgresql://hteda:hteda@127.0.0.1:5432/hteda';
+    const connectionString = configuredUrl ?? localDatabaseUrl();
     let url: URL;
     try {
       url = new URL(connectionString);
@@ -50,4 +49,20 @@ export class PostgresPool extends Pool implements OnApplicationShutdown {
   async onApplicationShutdown(): Promise<void> {
     await this.end();
   }
+}
+
+function localDatabaseUrl(): string {
+  const rawPort = process.env.POSTGRES_HOST_PORT || '15432';
+  const port = Number(rawPort);
+  if (
+    !/^\d+$/.test(rawPort) ||
+    !Number.isSafeInteger(port) ||
+    port < 1 ||
+    port > 65535
+  ) {
+    throw new Error(
+      'POSTGRES_HOST_PORT must be an integer between 1 and 65535.',
+    );
+  }
+  return `postgresql://hteda:hteda@127.0.0.1:${port}/hteda`;
 }

@@ -56,7 +56,8 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `CORS_ORIGINS` | Origens HTTP(S) exatas, separadas por vírgula e sem caminho | vazio |
 | `TRUSTED_PROXY_CIDRS` | IPs/CIDRs dos proxies reversos confiáveis | vazio (não confia em proxy) |
 | `REDIS_URL` | URL `redis://` local ou `rediss://` com TLS em produção | `redis://localhost:6379/0` |
-| `DATABASE_URL` | URL Postgres. Em produção, configure a credencial e `sslmode=verify-full` | `postgresql://hteda:hteda@127.0.0.1:5432/hteda` |
+| `POSTGRES_HOST_PORT` | Porta do Postgres do Compose no host | `15432` |
+| `DATABASE_URL` | URL Postgres. Em produção, configure a credencial e `sslmode=verify-full` | `postgresql://hteda:hteda@127.0.0.1:15432/hteda` |
 | `INGEST_RATE_LIMIT_PER_MINUTE` | Cota por IP para `POST /events` | `30` |
 | `WORKER_CONCURRENCY` | Limite de jobs simultâneos por processo worker (1 a 100) | `5` |
 | `INGEST_API_KEY` | Segredo do produtor, obrigatório para a API em produção e com 32 a 256 caracteres imprimíveis | não definido |
@@ -66,6 +67,8 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `WORKER_METRICS_HOST` | IP de bind do listener Prometheus do worker | `127.0.0.1` |
 
 Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`, o rate limiter usa o endereço do socket e ignora cabeçalhos encaminhados. Configure apenas os CIDRs reais dos proxies que sanitizam `X-Forwarded-For`; não use `0.0.0.0/0` ou `::/0`. Valores inválidos interrompem a inicialização.
+
+O Postgres do Compose usa a porta `15432` no host e `5432` dentro do contêiner. Se uma `DATABASE_URL` local já apontava para a porta antiga do Compose, atualize-a para `15432` ou deixe-a sem definir para usar `POSTGRES_HOST_PORT`.
 
 ## Documentação
 
