@@ -1,0 +1,59 @@
+groups:
+  - name: hteda
+    rules:
+      - alert: HTEDAScrapeFailed
+        expr: up{job=~"hteda-api|hteda-worker"} == 0
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Prometheus cannot scrape this HTEDA target.
+
+      - alert: HTEDAQueueCollectionFailed
+        expr: |
+          hteda_queue_jobs{job="hteda-api",state="collection_error"} == 1
+          and on (environment, queue, job, instance)
+          up{job="hteda-api"} == 1
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: This API target cannot collect Redis queue metrics.
+
+      - alert: HTEDAQueueBacklogAging
+        expr: |
+          max by (environment, queue) (
+            hteda_queue_oldest_waiting_age_seconds{job="hteda-api"}
+            and on (environment, queue, job, instance)
+            up{job="hteda-api"} == 1
+          ) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: The oldest waiting job has exceeded 30 seconds for five minutes.
+
+      - record: hteda:worker_attempts:increase5m
+        expr: |
+          sum by (environment, queue) (
+            increase(hteda_worker_attempts_total{job="hteda-worker"}[5m])
+          )
+
+      - record: hteda:worker_errors:increase5m
+        expr: |
+          sum by (environment, queue) (
+            increase(hteda_worker_attempts_total{job="hteda-worker",outcome=~"retryable_error|permanent_error"}[5m])
+          )
+
+      - alert: HTEDAWorkerErrorsHigh
+        expr: |
+          (
+            hteda:worker_errors:increase5m
+            / clamp_min(hteda:worker_attempts:increase5m, 1)
+          ) > 0.05
+          and hteda:worker_attempts:increase5m >= 20
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: Worker attempt errors exceed 5% over five minutes.

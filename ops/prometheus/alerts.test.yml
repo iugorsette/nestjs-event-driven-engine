@@ -1,0 +1,114 @@
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 1m
+
+tests:
+  - name: Scrape failure and Redis collection failure are distinguished
+    interval: 1m
+    input_series:
+      - series: 'up{job="hteda-worker",instance="worker-a",environment="test",queue="orders"}'
+        values: '0 0 0 1 1 1'
+      - series: 'up{job="hteda-api",instance="api-a",environment="test",queue="orders"}'
+        values: '1 1 1 1 1 1'
+      - series: 'hteda_queue_jobs{job="hteda-api",instance="api-a",environment="test",queue="orders",state="collection_error"}'
+        values: '1 1 1 0 0 0'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HTEDAScrapeFailed
+        exp_alerts: []
+      - eval_time: 1m
+        alertname: HTEDAQueueCollectionFailed
+        exp_alerts: []
+      - eval_time: 2m
+        alertname: HTEDAScrapeFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: hteda-worker
+              instance: worker-a
+              environment: test
+              queue: orders
+            exp_annotations:
+              summary: Prometheus cannot scrape this HTEDA target.
+      - eval_time: 2m
+        alertname: HTEDAQueueCollectionFailed
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: hteda-api
+              instance: api-a
+              environment: test
+              queue: orders
+              state: collection_error
+            exp_annotations:
+              summary: This API target cannot collect Redis queue metrics.
+      - eval_time: 4m
+        alertname: HTEDAScrapeFailed
+        exp_alerts: []
+      - eval_time: 4m
+        alertname: HTEDAQueueCollectionFailed
+        exp_alerts: []
+
+  - name: Queue age produces one alert per queue and excludes failed scrapes
+    interval: 1m
+    input_series:
+      - series: 'up{job="hteda-api",instance="api-a",environment="test",queue="orders"}'
+        values: '1+0x8'
+      - series: 'up{job="hteda-api",instance="api-b",environment="test",queue="orders"}'
+        values: '1+0x8'
+      - series: 'up{job="hteda-api",instance="api-c",environment="test",queue="notifications"}'
+        values: '0+0x8'
+      - series: 'hteda_queue_oldest_waiting_age_seconds{job="hteda-api",instance="api-a",environment="test",queue="orders"}'
+        values: '45 45 45 45 45 45 0 0 0'
+      - series: 'hteda_queue_oldest_waiting_age_seconds{job="hteda-api",instance="api-b",environment="test",queue="orders"}'
+        values: '44 44 44 44 44 44 0 0 0'
+      - series: 'hteda_queue_oldest_waiting_age_seconds{job="hteda-api",instance="api-c",environment="test",queue="notifications"}'
+        values: '90+0x8'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HTEDAQueueBacklogAging
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: HTEDAQueueBacklogAging
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              environment: test
+              queue: orders
+            exp_annotations:
+              summary: The oldest waiting job has exceeded 30 seconds for five minutes.
+      - eval_time: 7m
+        alertname: HTEDAQueueBacklogAging
+        exp_alerts: []
+
+  - name: Worker errors aggregate across replicas and require enough attempts
+    interval: 1m
+    input_series:
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-a",environment="test",queue="orders",outcome="completed"}'
+        values: '0+20x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-a",environment="test",queue="orders",outcome="retryable_error"}'
+        values: '0+2x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-b",environment="test",queue="orders",outcome="completed"}'
+        values: '0+20x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-b",environment="test",queue="orders",outcome="permanent_error"}'
+        values: '0+2x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-c",environment="test",queue="low-traffic",outcome="permanent_error"}'
+        values: '0+1x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-d",environment="test",queue="healthy",outcome="completed"}'
+        values: '0+50x12'
+      - series: 'hteda_worker_attempts_total{job="hteda-worker",instance="worker-d",environment="test",queue="healthy",outcome="retryable_error"}'
+        values: '0+0x12'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: HTEDAWorkerErrorsHigh
+        exp_alerts: []
+      - eval_time: 8m
+        alertname: HTEDAWorkerErrorsHigh
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              environment: test
+              queue: orders
+            exp_annotations:
+              summary: Worker attempt errors exceed 5% over five minutes.

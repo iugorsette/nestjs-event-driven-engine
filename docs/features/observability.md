@@ -65,7 +65,43 @@ sum(hteda_worker_active_attempts) / sum(hteda_worker_concurrency)
 max(hteda_queue_oldest_waiting_age_seconds)
 ```
 
-Investigue atraso crescente junto com a ocupação dos workers, os retries e `hteda_queue_jobs{state="failed"}`. O [runbook da fila](queue-and-workers.md) descreve a recuperação de falhas terminais. Defina os limiares de alerta a partir do atraso tolerado pelo consumidor e de testes de carga sustentada.
+## Alertas locais
+
+O arquivo [prometheus.yml](../../ops/prometheus/prometheus.yml) coleta a API em `127.0.0.1:3000` e o worker em `127.0.0.1:9464`. Use o mesmo token nos dois processos e no arquivo local de credenciais ignorado pelo Git.
+
+```bash
+export METRICS_BEARER_TOKEN="$(openssl rand -hex 32)"
+export WORKER_METRICS_PORT=9464
+(umask 077; printf '%s' "$METRICS_BEARER_TOKEN" > ops/prometheus/.metrics-token)
+```
+
+Inicie a API e o worker com essas variáveis. Em outro terminal, execute o Prometheus no mesmo host:
+
+```bash
+prometheus --config.file=ops/prometheus/prometheus.yml \
+  --storage.tsdb.path="$(mktemp -d)" --web.listen-address=127.0.0.1:9090
+```
+
+Consulte `http://127.0.0.1:9090/targets` para verificar o scrape e `/alerts` para verificar as regras. A configuração local avalia os alertas para inspeção nessa interface. Para entregar notificações externas, configure Alertmanager e seus destinos.
+
+| Alerta | Limiar inicial | Resposta |
+| --- | --- | --- |
+| `HTEDAScrapeFailed` | Target configurado com `up=0` por 2 min | Confira se o processo está ativo, a porta, o token e o acesso de rede. Verifique a descoberta separadamente em ambientes dinâmicos |
+| `HTEDAQueueCollectionFailed` | A API responde ao scrape, mas a coleta Redis falha por 2 min | Confira `/health/ready`, conectividade, logs e memória do Redis |
+| `HTEDAQueueBacklogAging` | Job mais antigo acima de 30 s por 5 min | Compare ocupação, retries e capacidade do Postgres. Reduza a admissão ou ajuste o consumo conforme a causa |
+| `HTEDAWorkerErrorsHigh` | Mais de 5% de erros, pelo menos 20 tentativas estimadas na janela de 5 min e condição mantida por 2 min | Separe falhas permanentes de transitórias. Confira os logs correlacionados e investigue antes de executar redrive |
+
+Os alertas de idade da fila e taxa de erros agregam réplicas por `environment` e `queue`. Use valores distintos para filas Redis independentes. O runbook descreve como investigar falhas terminais e executar redrive. A CI usa `promtool` para validar o YAML e simular falha, recuperação, réplicas e baixo volume. [Runbook da fila](queue-and-workers.md) · [Testes de regras do Prometheus](https://prometheus.io/docs/prometheus/latest/configuration/unit_testing_rules/)
+
+```bash
+promtool check config --syntax-only ops/prometheus/prometheus.yml
+promtool test rules ops/prometheus/alerts.test.yml
+```
+
+### Objetivos a validar
+
+- **Disponibilidade de ingestão:** candidato de 99,9% em 30 dias, medido por respostas `2xx` sobre `2xx + 5xx` em `POST /events`, por ambiente e fila. Acompanhe `429` nos logs estruturados para detectar saturação da cota.
+- **Espera na fila:** use 30 segundos como limiar operacional inicial e calibre com carga sustentada e requisitos do consumidor. Essa métrica observa o job mais antigo no estado `waiting`; o objetivo de tempo entre aceite e efeito persistido depende de uma métrica de ponta a ponta.
 
 ## Correlação e atualização
 

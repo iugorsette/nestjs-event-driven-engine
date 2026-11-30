@@ -10,6 +10,7 @@ redis-data/
 .env
 .env.*
 !.env.example
+/ops/prometheus/.metrics-token
 
 # Local-only planning and working notes
 /tmp/

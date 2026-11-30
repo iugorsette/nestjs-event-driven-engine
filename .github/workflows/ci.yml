@@ -47,3 +47,15 @@ jobs:
       - run: npm run test:redis
       - run: npm run db:migrate
       - run: npm run test:e2e
+
+  prometheus:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Prometheus configuration and alerts
+        run: |
+          docker run --rm -v "$PWD/ops/prometheus:/rules:ro" -w /rules \
+            --entrypoint /bin/promtool prom/prometheus:v3.16.0 check config --syntax-only prometheus.yml
+          docker run --rm -v "$PWD/ops/prometheus:/rules:ro" -w /rules \
+            --entrypoint /bin/promtool prom/prometheus:v3.16.0 test rules alerts.test.yml
