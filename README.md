@@ -65,6 +65,7 @@ O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noevicti
 | `METRICS_BEARER_TOKEN` | Protege `GET /metrics`; sem token a rota fica desabilitada | não definido |
 | `WORKER_METRICS_PORT` | Habilita o listener Prometheus do worker e requer `METRICS_BEARER_TOKEN` | desabilitado |
 | `WORKER_METRICS_HOST` | IP de bind do listener Prometheus do worker | `127.0.0.1` |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | URL completa do coletor OTLP/HTTP para traces da API e do worker | desabilitado |
 
 Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`, o rate limiter usa o endereço do socket e ignora cabeçalhos encaminhados. Configure apenas os CIDRs reais dos proxies que sanitizam `X-Forwarded-For`; não use `0.0.0.0/0` ou `::/0`. Valores inválidos interrompem a inicialização.
 

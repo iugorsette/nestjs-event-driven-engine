@@ -61,7 +61,7 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - [x] Expor métricas Prometheus protegidas por token para HTTP, decisões de admissão, profundidade atual da fila e runtime Node.js, com labels de cardinalidade controlada.
 - [x] Expor métricas dos workers para tentativas, duração, retries, falhas e saturação. Documentar coleta por processo e profundidade e idade da fila compartilhada.
 - [x] Propagar `requestId` da API aos logs do worker.
-- Incorporar tracing distribuído.
+- [x] Correlacionar spans de ingestão, publicação BullMQ e tentativas do worker com OpenTelemetry e exportação OTLP opcional.
 - [x] Entregar configuração local do Prometheus, alertas testados em CI e procedimentos iniciais de resposta.
 - [x] Medir o tempo da publicação do job até o commit da projeção `order.created` e documentar o indicador no Prometheus.
 - Calibrar objetivos de serviço com ensaios mais longos e medir o resultado de todos os eventos aceitos.

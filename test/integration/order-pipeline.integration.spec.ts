@@ -9,6 +9,13 @@ import { promisify } from 'node:util';
 import { getQueueToken } from '@nestjs/bullmq';
 import { INestApplication, INestApplicationContext } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
+import { context, SpanKind, SpanStatusCode, trace } from '@opentelemetry/api';
+import {
+  AlwaysOnSampler,
+  InMemorySpanExporter,
+  NodeTracerProvider,
+  SimpleSpanProcessor,
+} from '@opentelemetry/sdk-trace-node';
 import { Queue } from 'bullmq';
 import { PermanentEventError } from '../../src/events/application/event-processor.port';
 import { IngestEventDto } from '../../src/events/dto/ingest-event.dto';
@@ -25,6 +32,7 @@ import { PostgresPool } from '../../src/persistence/postgres-pool';
 
 const apiKey = 'order-pipeline-producer-test-key-0001';
 const metricsToken = 'order-pipeline-metrics-test-token-0001';
+const untrustedTraceId = '4bf92f3577b34da6a3ce929d0e0e4736';
 const exec = promisify(execFile);
 
 describe('order projection with the real API, BullMQ worker and Postgres', () => {
@@ -34,6 +42,11 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   let queue: Queue | undefined;
   let baseUrl: string;
   let workerMetricsUrl: string;
+  const spanExporter = new InMemorySpanExporter();
+  const tracing = new NodeTracerProvider({
+    sampler: new AlwaysOnSampler(),
+    spanProcessors: [new SimpleSpanProcessor(spanExporter)],
+  });
   const eventIds: string[] = [];
   const attemptRequestIds = new Map<string, Array<string | undefined>>();
   let failAfterCommit: string | undefined;
@@ -44,6 +57,8 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     process.env.NODE_ENV = 'test';
     process.env.INGEST_API_KEY = apiKey;
     process.env.METRICS_BEARER_TOKEN = metricsToken;
+    delete process.env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT;
+    tracing.register({ propagator: null });
     pool = new PostgresPool();
     await migrate(pool);
 
@@ -104,6 +119,9 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     } finally {
       await app?.close();
       await pool?.end();
+      await tracing.shutdown();
+      context.disable();
+      trace.disable();
     }
   });
 
@@ -125,6 +143,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       headers: {
         authorization: `Bearer ${apiKey}`,
         'content-type': 'application/json',
+        traceparent: `00-${untrustedTraceId}-00f067aa0ba902b7-01`,
       },
       body: JSON.stringify(event),
     });
@@ -169,6 +188,40 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     ]);
     assert.deepEqual(job.opts.removeOnComplete, { age: 604800 });
     assert.deepEqual(job.opts.removeOnFail, { age: 2592000 });
+    await tracing.forceFlush();
+    const metadata = job.opts.telemetry?.metadata ?? '';
+    const propagated = /^00-([a-f0-9]{32})-([a-f0-9]{16})-01$/.exec(metadata);
+    assert.ok(propagated);
+    const [, traceId, publishSpanId] = propagated;
+    assert.notEqual(traceId, untrustedTraceId);
+    const spans = spanExporter
+      .getFinishedSpans()
+      .filter((span) => span.spanContext().traceId === traceId);
+    const http = spans.find((span) => span.kind === SpanKind.SERVER);
+    const publish = spans.find((span) => span.kind === SpanKind.PRODUCER);
+    assert.ok(http);
+    assert.ok(publish);
+    assert.equal(http.name, 'POST /events');
+    assert.equal(http.attributes['http.response.status_code'], 202);
+    assert.equal(http.parentSpanContext, undefined);
+    assert.equal(publish.parentSpanContext?.spanId, http.spanContext().spanId);
+    assert.equal(publish.spanContext().spanId, publishSpanId);
+    const attempts = spans.filter((span) => span.kind === SpanKind.CONSUMER);
+    assert.equal(attempts.length, 2);
+    assert.ok(
+      attempts.every(
+        (span) => span.parentSpanContext?.spanId === publishSpanId,
+      ),
+    );
+    assert.deepEqual(attempts.map((span) => span.status.code).sort(), [
+      SpanStatusCode.UNSET,
+      SpanStatusCode.ERROR,
+    ]);
+    const serializedAttributes = JSON.stringify(
+      spans.map((span) => span.attributes),
+    );
+    assert.ok(!serializedAttributes.includes(apiKey));
+    assert.ok(!serializedAttributes.includes(String(event.payload.orderId)));
 
     const orderUrl = `${baseUrl}/orders/${event.payload.orderId}`;
     assert.equal((await fetch(orderUrl)).status, 401);
@@ -254,6 +307,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     );
     const job = await waitForJob(event.eventId, 'completed');
     assert.equal(job.attemptsMade, 2);
+    assert.equal(job.opts.telemetry, undefined);
     assert.deepEqual(attemptRequestIds.get(event.eventId), [
       undefined,
       undefined,

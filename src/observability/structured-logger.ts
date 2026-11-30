@@ -1,4 +1,5 @@
 import { Injectable, LoggerService } from '@nestjs/common';
+import { isSpanContextValid, trace } from '@opentelemetry/api';
 import { RequestContext } from './request-context';
 
 type LogLevel = 'log' | 'error' | 'warn' | 'debug' | 'verbose' | 'fatal';
@@ -62,6 +63,10 @@ export class StructuredLogger implements LoggerService {
 
     const requestId = RequestContext.getRequestId();
     if (requestId) entry.requestId = requestId;
+    const spanContext = trace.getActiveSpan()?.spanContext();
+    if (spanContext && isSpanContextValid(spanContext)) {
+      entry.traceId = spanContext.traceId;
+    }
 
     process.stdout.write(`${JSON.stringify(entry)}\n`);
   }

@@ -123,4 +123,14 @@ Sincronize os relógios da API e dos workers. Monitore o contador de timestamps 
 
 O job guarda o `requestId` da publicação original. Retries, duplicatas HTTP e redrive preservam essa referência. Jobs criados antes dessa mudança continuam processáveis. Em atualização gradual, atualize todos os workers antes da API, pois versões anteriores do consumidor rejeitam campos novos no envelope do job.
 
-O ID fica nos logs e nos metadados do job. Os labels Prometheus usam apenas valores de cardinalidade limitada. Tracing distribuído e integração com NestJS Observe seguem no roadmap.
+O ID fica nos logs e nos metadados do job. Os labels Prometheus usam apenas valores de cardinalidade limitada.
+
+## Tracing distribuído
+
+Configure `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` na API e no worker para enviar traces em lotes a um coletor OTLP/HTTP. Informe a URL completa do receptor, incluindo o caminho, por exemplo `http://127.0.0.1:4318/v1/traces`. Com a variável omitida, os dois processos funcionam sem exportar telemetria. Os spans aparecem nos serviços `hteda-api` e `hteda-worker`. [Exportadores OpenTelemetry para JavaScript](https://opentelemetry.io/docs/languages/js/exporters/)
+
+Depois de subir os processos e enviar um pedido, procure pelo `traceId` nos logs JSON. O trace abre com `POST /events`, passa por `event-ingestion publish` e contém um span `event-ingestion process` para cada tentativa. Tentativas do BullMQ compartilham o span pai da publicação. Um job anterior à instrumentação pode iniciar seu próprio trace no worker.
+
+A API cria um trace próprio para cada requisição de ingestão. O job transporta só o `traceparent` gerado internamente, em `job.opts.telemetry`. Os spans usam atributos de rota, status HTTP e operação da fila. O corpo, as credenciais, o baggage e o conteúdo de exceções ficam fora da exportação. O envio em lotes é encerrado no shutdown do Nest. [Propagação de contexto OpenTelemetry](https://opentelemetry.io/docs/languages/js/propagation/) · [Telemetria do BullMQ](https://docs.bullmq.io/guide/telemetry/)
+
+Para reduzir o volume, use `OTEL_TRACES_SAMPLER=parentbased_traceidratio` e, por exemplo, `OTEL_TRACES_SAMPLER_ARG=0.1` nos dois processos. Configure credenciais do coletor no ambiente e use HTTPS para um coletor remoto. [Configuração do SDK OpenTelemetry](https://opentelemetry.io/docs/languages/sdk-configuration/general/)

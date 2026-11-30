@@ -46,6 +46,8 @@ npm run test:e2e
 
 O GitHub Actions roda lint, build e as três suítes em pushes e pull requests.
 
+O teste ponta a ponta usa um exportador OpenTelemetry em memória para conferir os pais dos spans no fluxo HTTP → BullMQ → worker, incluindo retries. Ele verifica que um `traceparent` recebido do cliente fica fora da cadeia interna.
+
 ## Limites conhecidos
 
 Os testes HTTP abrem a aplicação em uma porta efêmera de loopback; em ambientes isolados, a execução precisa permitir bind local. A suíte de integração requer também o Redis do Compose. A falha do storage do limitador é coberta em HTTP por um fake determinístico; ainda falta reproduzir indisponibilidade real do Redis nesse cenário.

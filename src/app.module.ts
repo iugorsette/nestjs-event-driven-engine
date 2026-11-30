@@ -15,6 +15,7 @@ import {
 } from "./observability/metrics.controller";
 import { PostgresModule } from "./persistence/postgres.module";
 import { OrdersController } from "./events/orders.controller";
+import { TracingModule } from "./observability/tracing.module";
 
 const appConfig = loadAppConfig();
 
@@ -24,6 +25,7 @@ const appConfig = loadAppConfig();
     EventsQueueModule,
     RateLimitingModule,
     PostgresModule,
+    TracingModule.forService("hteda-api"),
   ],
   controllers: [AppController, EventsController, MetricsController, OrdersController],
   providers: [

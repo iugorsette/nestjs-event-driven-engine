@@ -14,6 +14,10 @@ import { fingerprintEvent } from '../event-fingerprint';
 import { StructuredLogger } from '../../observability/structured-logger';
 import { RequestContext } from '../../observability/request-context';
 import {
+  extractJobTrace,
+  traceQueueOperation,
+} from '../../observability/event-tracing';
+import {
   AttemptOutcome,
   WorkerMetricsService,
 } from '../../observability/worker-metrics.service';
@@ -45,7 +49,12 @@ export class EventIngestionWorker
     const requestId = job.data?.requestId;
     return RequestContext.run(
       isRequestId(requestId) ? requestId : undefined,
-      () => this.processAttempt(job),
+      () =>
+        traceQueueOperation(
+          'process',
+          extractJobTrace(job.opts.telemetry?.metadata),
+          () => this.processAttempt(job),
+        ),
     );
   }
 

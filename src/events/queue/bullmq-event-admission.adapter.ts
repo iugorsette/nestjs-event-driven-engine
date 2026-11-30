@@ -1,8 +1,13 @@
 import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
+import { context } from '@opentelemetry/api';
 import { Job, Queue } from 'bullmq';
 import { IngestEventDto } from '../dto/ingest-event.dto';
 import { RequestContext } from '../../observability/request-context';
+import {
+  jobTraceMetadata,
+  traceQueueOperation,
+} from '../../observability/event-tracing';
 import {
   EventAdmissionDecision,
   EventAdmissionPort,
@@ -39,17 +44,21 @@ export class BullMqEventAdmissionAdapter implements EventAdmissionPort {
       }
 
       const requestId = RequestContext.getRequestId();
-      await this.queue.add(
-        PROCESS_EVENT_JOB_NAME,
-        { event, fingerprint, ...(requestId ? { requestId } : {}) },
-        {
-          jobId: event.eventId,
-          attempts: 5,
-          backoff: { type: 'exponential', delay: 1_000, jitter: 0.5 },
-          removeOnComplete: { age: COMPLETED_RETENTION_SECONDS },
-          removeOnFail: { age: FAILED_RETENTION_SECONDS },
-        },
-      );
+      await traceQueueOperation('publish', context.active(), () => {
+        const metadata = jobTraceMetadata();
+        return this.queue.add(
+          PROCESS_EVENT_JOB_NAME,
+          { event, fingerprint, ...(requestId ? { requestId } : {}) },
+          {
+            jobId: event.eventId,
+            attempts: 5,
+            backoff: { type: 'exponential', delay: 1_000, jitter: 0.5 },
+            removeOnComplete: { age: COMPLETED_RETENTION_SECONDS },
+            removeOnFail: { age: FAILED_RETENTION_SECONDS },
+            ...(metadata ? { telemetry: { metadata } } : {}),
+          },
+        );
+      });
 
       // Read back the ID after add: simultaneous requests may race, but BullMQ
       // creates at most one job for this queue/jobId pair.
@@ -58,7 +67,10 @@ export class BullMqEventAdmissionAdapter implements EventAdmissionPort {
         throw new Error('BullMQ did not return the enqueued event job.');
       }
 
-      const persistedDecision = this.classifyAgainstStoredJob(fingerprint, persisted);
+      const persistedDecision = this.classifyAgainstStoredJob(
+        fingerprint,
+        persisted,
+      );
       // This call observed no earlier record; if a concurrent identical add
       // won the race, both callers still receive the same accepted outcome.
       return persistedDecision === 'duplicate' ? 'accepted' : persistedDecision;
