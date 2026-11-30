@@ -10,6 +10,10 @@ describe("pipeline metrics", () => {
       async getJobCounts() {
         return { waiting: 3, active: 2, delayed: 1, failed: 4 };
       },
+      async getWaiting(start: number, end: number) {
+        assert.deepEqual([start, end], [0, 0]);
+        return [{ timestamp: Date.now() - 10_000 }];
+      },
     } as unknown as Queue;
     const metrics = new PipelineMetricsService(queue);
 
@@ -35,6 +39,8 @@ describe("pipeline metrics", () => {
     );
     assert.match(exposition, /hteda_queue_jobs\{state="waiting"\} 3/);
     assert.match(exposition, /hteda_queue_jobs\{state="active"\} 2/);
+    const age = /^hteda_queue_oldest_waiting_age_seconds (.+)$/m.exec(exposition);
+    assert.ok(Number(age?.[1]) >= 10);
     assert.doesNotMatch(exposition, /secret-event-id/);
   });
 
@@ -43,10 +49,14 @@ describe("pipeline metrics", () => {
       async getJobCounts() {
         throw new Error("private redis connection details");
       },
+      async getWaiting() {
+        throw new Error("private redis connection details");
+      },
     } as unknown as Queue;
     const exposition = await new PipelineMetricsService(queue).metrics();
 
     assert.match(exposition, /hteda_queue_jobs\{state="collection_error"\} 1/);
+    assert.doesNotMatch(exposition, /^hteda_queue_oldest_waiting_age_seconds /m);
     assert.doesNotMatch(exposition, /private redis connection details/);
   });
 });

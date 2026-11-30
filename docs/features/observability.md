@@ -1,6 +1,6 @@
 # Observabilidade operacional
 
-**Estado: primeira fatia de métricas implementada.** A API exporta métricas Prometheus locais; logs JSON e probes continuam disponíveis. Métricas de execução dos workers, tracing distribuído, dashboards e alertas seguem no roadmap.
+A API e os workers podem ser coletados separadamente pelo Prometheus. Logs JSON usam o `requestId` gerado na entrada para correlacionar o primeiro aceite com as tentativas de processamento.
 
 ## O que está disponível
 
@@ -10,6 +10,7 @@
 - Probes separados: `GET /health/live` avalia somente o processo; `GET /health/ready` verifica Redis usado pela fila BullMQ e pelo rate limiter.
 - `GET /health` permanece como alias de liveness para compatibilidade.
 - `GET /metrics` exporta métricas Prometheus da API e do processo Node.js.
+- Cada worker pode expor `GET /metrics` em uma porta própria. A configuração padrão mantém o listener desligado.
 
 O endpoint de métricas fica desabilitado por padrão. Defina `METRICS_BEARER_TOKEN` com pelo menos 32 caracteres para habilitá-lo. Gere um token com `openssl rand -hex 32` e envie-o como `Authorization: Bearer <token>`. A rota retorna `404` quando não está configurada e `401` para credenciais ausentes ou inválidas. Em produção, guarde o token em um gerenciador de segredos e restrinja o acesso de rede ao scraper.
 
@@ -18,6 +19,14 @@ Exemplo de consulta local:
 ```bash
 curl -H "Authorization: Bearer $METRICS_BEARER_TOKEN" http://localhost:3000/metrics
 ```
+
+Para habilitar a coleta do worker, configure `WORKER_METRICS_PORT=9464` e o mesmo `METRICS_BEARER_TOKEN` no ambiente do processo:
+
+```bash
+curl -H "Authorization: Bearer $METRICS_BEARER_TOKEN" http://127.0.0.1:9464/metrics
+```
+
+Cada processo no mesmo host precisa de uma porta própria. O bind padrão é `127.0.0.1`. Use `WORKER_METRICS_HOST` com um IP acessível ao coletor se ele estiver em outro namespace de rede. Mantenha o acesso em rede privada e proteja o canal com TLS no proxy ou na infraestrutura.
 
 ## Métricas e cardinalidade
 
@@ -28,24 +37,38 @@ curl -H "Authorization: Bearer $METRICS_BEARER_TOKEN" http://localhost:3000/metr
 | `hteda_event_admissions_total` | Counter | aceito, duplicado, conflito, indisponível | Resultado da decisão de admissão |
 | `hteda_queue_jobs` | Gauge | waiting, active, delayed, failed | Contagem atual de jobs por estado, coletada no scrape |
 | `hteda_queue_jobs{state="collection_error"}` | Gauge | estado fixo | Valor 1 indica que a consulta da fila falhou no último scrape |
+| `hteda_queue_oldest_waiting_age_seconds` | Gauge | sem labels de aplicação | Idade do primeiro job em espera. Vale 0 quando vazio e fica sem amostra quando a consulta falha |
 | métricas `hteda_*` do Node | vários | sem dados da aplicação | Recursos e runtime do processo Node.js |
 
 Métodos, rotas, classes de status, decisões e estados são normalizados para conjuntos pequenos e fixos. Rotas desconhecidas viram `unmatched`. IDs de evento, produtores, payloads e mensagens de erro não são labels. O endpoint `/metrics` não é contado nas métricas HTTP para evitar que o próprio scraper distorça volume e latência.
 
 A coleta da fila é feita no momento do scrape. Se Redis estiver indisponível, a exposição de métricas do processo ainda responde e `collection_error` sinaliza a falha; use readiness para determinar se a API deve receber tráfego. Isso não representa a saúde dos workers: a fila pode acumular mesmo com a API pronta.
 
-## Decisões e limites
+## Métricas do worker
 
-Usamos o cliente Prometheus diretamente para manter a exposição local em formato padrão e controlar explicitamente os nomes, labels e dados coletados. O scrape protegido por token atende à demonstração local e permite conectar um Prometheus em ambiente próprio sem enviar telemetria a um serviço externo. A configuração de rede do scraper continua sendo responsabilidade do ambiente.
+| Métrica | Interpretação |
+| --- | --- |
+| `hteda_worker_attempts_total{outcome=…}` | Tentativas encerradas por resultado `completed`, `retryable_error` ou `permanent_error`. Um erro transitório pode esgotar o limite do BullMQ |
+| `hteda_worker_attempt_duration_seconds` | Histograma do tempo de validação e execução, por resultado |
+| `hteda_worker_retry_attempts_total` | Tentativas adicionais iniciadas. O redrive zera os contadores do job e inicia um novo ciclo |
+| `hteda_worker_stalled_jobs_total` | Notificações de jobs stalled emitidas pelos workers |
+| `hteda_worker_active_attempts`, `hteda_worker_concurrency` | Ocupação e capacidade configurada de cada processo |
 
-As métricas atuais medem o lado da API e uma fotografia da fila; não medem tentativas, duração, falhas ou throughput efetivo dos handlers no worker separado. Essa próxima etapa exige escolher como coletar métricas de cada processo worker e como agregá-las sem depender de um único worker. O tracing também fica para depois de definir propagação de contexto confiável entre HTTP, job e execução.
+Colete cada instância com um rótulo `instance` distinto. Some a taxa dos contadores dos workers. Para a profundidade e a idade da mesma fila Redis, use o máximo entre as réplicas da API, já que todas leem o mesmo estado. Filtre as consultas pelo ambiente ou pelo cluster antes de agregar.
 
-O SDK NestJS Observe permanece no radar para visualização em desenvolvimento. Antes de habilitá-lo, revisar o source context enviado, redaction, retenção e credenciais separadas. Esta etapa não ativa telemetria externa.
+Exemplos de consultas PromQL:
 
-## Próximos passos
+```promql
+sum(rate(hteda_worker_attempts_total{outcome="completed"}[5m]))
+histogram_quantile(0.95, sum by (le) (rate(hteda_worker_attempt_duration_seconds_bucket{outcome="completed"}[5m])))
+sum(hteda_worker_active_attempts) / sum(hteda_worker_concurrency)
+max(hteda_queue_oldest_waiting_age_seconds)
+```
 
-- Instrumentar execução do worker: tentativas, duração, falhas, retries e saturação.
-- Definir agregação e descoberta dos scrapes dos processos API e worker.
-- Propagar contexto até o worker e adicionar tracing distribuído após decidir o contrato de metadados.
-- Definir SLOs, dashboards, alertas e runbooks de saturação e falhas.
-- Avaliar o SDK NestJS Observe para desenvolvimento depois da revisão de privacidade.
+Investigue atraso crescente junto com a ocupação dos workers, os retries e `hteda_queue_jobs{state="failed"}`. O [runbook da fila](queue-and-workers.md) descreve a recuperação de falhas terminais. Defina os limiares de alerta a partir do atraso tolerado pelo consumidor e de testes de carga sustentada.
+
+## Correlação e atualização
+
+O job guarda o `requestId` da publicação original. Retries, duplicatas HTTP e redrive preservam essa referência. Jobs criados antes dessa mudança continuam processáveis. Em atualização gradual, atualize todos os workers antes da API, pois versões anteriores do consumidor rejeitam campos novos no envelope do job.
+
+O ID fica nos logs e nos metadados do job. Os labels Prometheus usam apenas valores de cardinalidade limitada. Tracing distribuído e integração com NestJS Observe seguem no roadmap.

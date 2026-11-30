@@ -89,6 +89,20 @@ export class PipelineMetricsService {
         }
       },
     });
+
+    new Gauge({
+      name: "hteda_queue_oldest_waiting_age_seconds",
+      help: "Age in seconds of the oldest job in the waiting queue.",
+      registers: [this.registry],
+      async collect() {
+        try {
+          const [oldest] = await queue.getWaiting(0, 0);
+          this.set(oldest ? Math.max(0, Date.now() - oldest.timestamp) / 1_000 : 0);
+        } catch {
+          this.remove();
+        }
+      },
+    });
   }
 
   recordHttpRequest(

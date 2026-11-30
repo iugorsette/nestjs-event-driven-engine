@@ -13,7 +13,7 @@
 - [Contrato de ingestão de eventos](event-ingestion.md) (`POST /events`, deduplicação em Redis e integração HTTP)
 - [Rate limiting distribuído](rate-limiting.md) (limites, proxy configurável por CIDR e rotação global gradual implementados; parâmetros de produção dependem da topologia)
 
-- [Observabilidade operacional](observability.md) (métricas iniciais da API implementadas; instrumentação de workers e tracing pendentes)
+- [Observabilidade operacional](observability.md) (métricas da API e dos workers, correlação por requisição e consultas PromQL)
 
 ## Bootstrap e configuração segura
 

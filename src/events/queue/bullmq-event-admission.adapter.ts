@@ -2,6 +2,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Injectable } from '@nestjs/common';
 import { Job, Queue } from 'bullmq';
 import { IngestEventDto } from '../dto/ingest-event.dto';
+import { RequestContext } from '../../observability/request-context';
 import {
   EventAdmissionDecision,
   EventAdmissionPort,
@@ -17,6 +18,7 @@ import {
 export interface QueuedEventData {
   event: IngestEventDto;
   fingerprint: string;
+  requestId?: string;
 }
 
 @Injectable()
@@ -36,9 +38,10 @@ export class BullMqEventAdmissionAdapter implements EventAdmissionPort {
         return this.classifyAgainstStoredJob(fingerprint, existing);
       }
 
+      const requestId = RequestContext.getRequestId();
       await this.queue.add(
         PROCESS_EVENT_JOB_NAME,
-        { event, fingerprint },
+        { event, fingerprint, ...(requestId ? { requestId } : {}) },
         {
           jobId: event.eventId,
           attempts: 5,

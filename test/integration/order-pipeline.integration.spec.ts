@@ -12,7 +12,13 @@ import { NestFactory } from '@nestjs/core';
 import { Queue } from 'bullmq';
 import { PermanentEventError } from '../../src/events/application/event-processor.port';
 import { IngestEventDto } from '../../src/events/dto/ingest-event.dto';
-import { EVENT_QUEUE_NAME } from '../../src/events/queue/event-queue.constants';
+import { fingerprintEvent } from '../../src/events/event-fingerprint';
+import {
+  EVENT_QUEUE_NAME,
+  PROCESS_EVENT_JOB_NAME,
+} from '../../src/events/queue/event-queue.constants';
+import { RequestContext } from '../../src/observability/request-context';
+import { WorkerMetricsEndpoint } from '../../src/observability/worker-metrics-endpoint';
 import { migrate } from '../../src/persistence/migrate';
 import { PostgresEventStore } from '../../src/persistence/postgres-event-store';
 import { PostgresPool } from '../../src/persistence/postgres-pool';
@@ -27,7 +33,9 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   let pool: PostgresPool | undefined;
   let queue: Queue | undefined;
   let baseUrl: string;
+  let workerMetricsUrl: string;
   const eventIds: string[] = [];
+  const attemptRequestIds = new Map<string, Array<string | undefined>>();
   let failAfterCommit: string | undefined;
   let rejectUntilRedrive: string | undefined;
 
@@ -49,9 +57,18 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     worker = await NestFactory.createApplicationContext(EventsWorkerModule, {
       logger: false,
     });
+    const workerPort = await worker.get(WorkerMetricsEndpoint).listen({
+      host: '127.0.0.1',
+      port: 0,
+      token: metricsToken,
+    });
+    workerMetricsUrl = `http://127.0.0.1:${workerPort}/metrics`;
     const store = worker.get(PostgresEventStore);
     const processEvent = store.process.bind(store);
     store.process = async (event) => {
+      const requestIds = attemptRequestIds.get(event.eventId) ?? [];
+      requestIds.push(RequestContext.getRequestId());
+      attemptRequestIds.set(event.eventId, requestIds);
       if (event.eventId === rejectUntilRedrive)
         throw new PermanentEventError('Simulated permanent failure.');
       await processEvent(event);
@@ -119,7 +136,10 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   it('survives redelivery after commit, exposes the projection and counts admissions', async () => {
     const event = orderEvent();
     failAfterCommit = event.eventId;
-    assert.equal((await post(event)).status, 202);
+    const accepted = await post(event);
+    assert.equal(accepted.status, 202);
+    const requestId = accepted.headers.get('x-request-id');
+    assert.ok(requestId);
     assert.equal((await post(event)).status, 202);
     assert.equal(
       (await post({ ...event, payload: { ...event.payload, totalCents: 1 } }))
@@ -128,6 +148,11 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     );
     const job = await waitForJob(event.eventId, 'completed');
     assert.equal(job.attemptsMade, 2);
+    assert.equal(job.data.requestId, requestId);
+    assert.deepEqual(attemptRequestIds.get(event.eventId), [
+      requestId,
+      requestId,
+    ]);
     assert.deepEqual(job.opts.removeOnComplete, { age: 604800 });
     assert.deepEqual(job.opts.removeOnFail, { age: 2592000 });
 
@@ -174,6 +199,44 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       [conflictingOrder.eventId],
     );
     assert.equal(rolledBack?.rowCount, 0);
+
+    assert.equal((await fetch(workerMetricsUrl)).status, 401);
+    const workerScrape = await fetch(workerMetricsUrl, {
+      headers: { authorization: `Bearer ${metricsToken}` },
+    });
+    assert.equal(workerScrape.status, 200);
+    const workerExposition = await workerScrape.text();
+    for (const outcome of ['completed', 'retryable_error', 'permanent_error']) {
+      assert.match(
+        workerExposition,
+        new RegExp(
+          `hteda_worker_attempts_total\\{outcome="${outcome}"\\} 1\\n`,
+        ),
+      );
+      assert.match(
+        workerExposition,
+        new RegExp(
+          `hteda_worker_attempt_duration_seconds_count\\{outcome="${outcome}"\\} 1\\n`,
+        ),
+      );
+    }
+    assert.match(workerExposition, /hteda_worker_retry_attempts_total 1\n/);
+    assert.match(workerExposition, /hteda_worker_active_attempts 0\n/);
+    assert.doesNotMatch(workerExposition, new RegExp(requestId));
+  });
+
+  it('consumes jobs written before request correlation was added', async () => {
+    const event = orderEvent();
+    assert.ok(queue);
+    await queue.add(
+      PROCESS_EVENT_JOB_NAME,
+      { event, fingerprint: fingerprintEvent(event) },
+      {
+        jobId: event.eventId,
+      },
+    );
+    await waitForJob(event.eventId, 'completed');
+    assert.deepEqual(attemptRequestIds.get(event.eventId), [undefined]);
   });
 
   it('lists a permanent failure and redrives it with an audit trail', async () => {

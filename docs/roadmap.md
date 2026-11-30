@@ -59,9 +59,10 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 
 - [x] Expor probes separados: liveness do processo e readiness da fila/Redis.
 - [x] Expor métricas Prometheus protegidas por token para HTTP, decisões de admissão, profundidade atual da fila e runtime Node.js, com labels de cardinalidade controlada.
-- Implementar métricas dos workers para tentativas, duração, retries, falhas e saturação; definir como agregar scrapes de processos separados.
-- Propagar contexto para workers e tracing distribuído.
-- Definir alertas, SLOs e procedimentos para dead-letter e indisponibilidade de dependências.
+- [x] Expor métricas dos workers para tentativas, duração, retries, falhas e saturação. Documentar coleta por processo e profundidade e idade da fila compartilhada.
+- [x] Propagar `requestId` da API aos logs do worker.
+- Incorporar tracing distribuído.
+- Definir alertas e SLOs a partir das métricas e dos procedimentos de recuperação documentados.
 - Integrar o SDK NestJS Observe: chave de desenvolvimento separada, módulo e hook de instrumentação, shutdown hooks, verificação de telemetria local e decisões registradas de privacidade/redaction.
 
 ## 8. Endurecimento e publicação — planejado

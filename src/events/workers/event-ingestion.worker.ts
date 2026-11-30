@@ -1,8 +1,8 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
+import { OnWorkerEvent, Processor, WorkerHost } from '@nestjs/bullmq';
 import { BeforeApplicationShutdown, Inject, Injectable } from '@nestjs/common';
 import { Job, UnrecoverableError } from 'bullmq';
 import { plainToInstance } from 'class-transformer';
-import { validate } from 'class-validator';
+import { isUUID, validate } from 'class-validator';
 import { loadAppConfig } from '../../config/app-config';
 import {
   EventProcessorPort,
@@ -12,26 +12,55 @@ import {
 import { IngestEventDto } from '../dto/ingest-event.dto';
 import { fingerprintEvent } from '../event-fingerprint';
 import { StructuredLogger } from '../../observability/structured-logger';
+import { RequestContext } from '../../observability/request-context';
+import {
+  AttemptOutcome,
+  WorkerMetricsService,
+} from '../../observability/worker-metrics.service';
 import {
   EVENT_QUEUE_NAME,
   PROCESS_EVENT_JOB_NAME,
 } from '../queue/event-queue.constants';
 import { QueuedEventData } from '../queue/bullmq-event-admission.adapter';
 
-@Processor(EVENT_QUEUE_NAME, {
-  concurrency: loadAppConfig().workerConcurrency,
-})
+const concurrency = loadAppConfig().workerConcurrency;
+
+@Processor(EVENT_QUEUE_NAME, { concurrency })
 @Injectable()
-export class EventIngestionWorker extends WorkerHost implements BeforeApplicationShutdown {
+export class EventIngestionWorker
+  extends WorkerHost
+  implements BeforeApplicationShutdown
+{
   constructor(
     @Inject(EVENT_PROCESSOR)
     private readonly eventProcessor: EventProcessorPort,
     private readonly logger: StructuredLogger,
+    private readonly metrics: WorkerMetricsService,
   ) {
     super();
+    this.metrics.setConcurrency(concurrency);
   }
 
   async process(job: Job<QueuedEventData>): Promise<{ eventId: string }> {
+    const requestId = job.data?.requestId;
+    return RequestContext.run(
+      isRequestId(requestId) ? requestId : undefined,
+      () => this.processAttempt(job),
+    );
+  }
+
+  @OnWorkerEvent('stalled')
+  onStalled(): void {
+    this.metrics.recordStall();
+  }
+
+  private async processAttempt(
+    job: Job<QueuedEventData>,
+  ): Promise<{ eventId: string }> {
+    const finish = this.metrics.beginAttempt(
+      job.attemptsStarted > 1 || job.attemptsMade > 0,
+    );
+    let outcome: AttemptOutcome = 'completed';
     let event: IngestEventDto | undefined;
 
     try {
@@ -46,9 +75,12 @@ export class EventIngestionWorker extends WorkerHost implements BeforeApplicatio
       });
       return { eventId: event.eventId };
     } catch (failure) {
-      const error = failure instanceof PermanentEventError
-        ? new UnrecoverableError(failure.message)
-        : failure;
+      const error =
+        failure instanceof PermanentEventError
+          ? new UnrecoverableError(failure.message)
+          : failure;
+      const retryable = !(error instanceof UnrecoverableError);
+      outcome = retryable ? 'retryable_error' : 'permanent_error';
       this.logger.error({
         event: 'event.processing.failed',
         eventId: event?.eventId ?? job.id,
@@ -56,9 +88,13 @@ export class EventIngestionWorker extends WorkerHost implements BeforeApplicatio
         jobId: job.id,
         attempt: job.attemptsMade + 1,
         errorType: error instanceof Error ? error.name : 'UnknownError',
-        retryable: !(error instanceof UnrecoverableError),
+        retryable,
       });
-      throw error instanceof Error ? error : new Error('Event processing failed.');
+      throw error instanceof Error
+        ? error
+        : new Error('Event processing failed.');
+    } finally {
+      finish(outcome);
     }
   }
 
@@ -78,11 +114,12 @@ export class EventIngestionWorker extends WorkerHost implements BeforeApplicatio
     }
 
     const record = data as Record<string, unknown>;
-    const allowedKeys = ['event', 'fingerprint'];
+    const allowedKeys = ['event', 'fingerprint', 'requestId'];
     if (
       Object.keys(record).some((key) => !allowedKeys.includes(key)) ||
       typeof record.fingerprint !== 'string' ||
       !/^[a-f0-9]{64}$/.test(record.fingerprint) ||
+      (record.requestId !== undefined && !isRequestId(record.requestId)) ||
       record.event === null ||
       typeof record.event !== 'object' ||
       Array.isArray(record.event)
@@ -101,4 +138,8 @@ export class EventIngestionWorker extends WorkerHost implements BeforeApplicatio
 
     return event;
   }
+}
+
+function isRequestId(value: unknown): value is string {
+  return typeof value === 'string' && isUUID(value, '4');
 }

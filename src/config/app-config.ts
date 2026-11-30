@@ -81,6 +81,21 @@ function parseSecret(
   return apiKey;
 }
 
+export function loadWorkerMetricsConfig(environment = process.env) {
+  const configuredPort = environment.WORKER_METRICS_PORT?.trim();
+  if (!configuredPort) return;
+
+  const port = Number(configuredPort);
+  if (!/^\d+$/.test(configuredPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error("WORKER_METRICS_PORT must be an integer between 1 and 65535.");
+  }
+  const host = environment.WORKER_METRICS_HOST ?? "127.0.0.1";
+  if (!isIP(host)) throw new Error("WORKER_METRICS_HOST must be an IP address.");
+  const token = parseSecret(environment.METRICS_BEARER_TOKEN, "METRICS_BEARER_TOKEN");
+  if (!token) throw new Error("METRICS_BEARER_TOKEN is required when WORKER_METRICS_PORT is set.");
+  return { host, port, token };
+}
+
 function parseTrustedProxyCidrs(value: string | undefined): string[] {
   if (value === undefined || value.trim() === "") return [];
 

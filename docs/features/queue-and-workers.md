@@ -28,7 +28,7 @@ Separar aceitação HTTP do processamento demorado e absorver picos de volume co
 
 BullMQ com Redis foi escolhido. A API publicará envelopes validados; workers consumirão assincronamente. A semântica assume entrega pelo menos uma vez: falha, perda de confirmação ou encerramento abrupto pode levar ao reprocessamento.
 
-O worker usa `@Processor`/`WorkerHost` do Nest e executa em um application context sem servidor HTTP. A concorrência local melhora o aproveitamento em tarefas com I/O; aumentar réplicas oferece paralelismo e disponibilidade, mas eleva a concorrência agregada e a pressão sobre Redis e dependências. O valor precisa ser medido com a carga real. [NestJS queues](https://docs.nestjs.com/techniques/queues), [BullMQ concurrency](https://docs.bullmq.io/guide/workers/concurrency)
+O worker usa `@Processor`/`WorkerHost` em um contexto de aplicação Nest. Pode expor um listener HTTP separado para métricas Prometheus. A concorrência local melhora o aproveitamento em tarefas com I/O. Aumentar réplicas oferece paralelismo e eleva a pressão sobre Redis e Postgres. [Observabilidade](observability.md)
 
 O retry atual tem cinco tentativas totais, backoff exponencial iniciado em um segundo e jitter de 50%. Entradas e conflitos permanentes usam `UnrecoverableError`. O conjunto `failed` do BullMQ mantém os jobs terminais para investigação e redrive. A operação reutiliza o job e seu identificador original. [BullMQ retries](https://docs.bullmq.io/guide/retrying-failing-jobs)
 

@@ -11,10 +11,10 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { SkipThrottle } from "@nestjs/throttler";
-import { createHash, timingSafeEqual } from "node:crypto";
 import { Request, Response } from "express";
 import { APP_CONFIG, AppConfig } from "../config/app-config";
 import { PipelineMetricsService } from "./pipeline-metrics.service";
+import { digestMetricsToken, matchesMetricsToken } from "./metrics-token";
 
 @Injectable()
 export class MetricsTokenGuard implements CanActivate {
@@ -22,7 +22,7 @@ export class MetricsTokenGuard implements CanActivate {
 
   constructor(@Inject(APP_CONFIG) config: AppConfig) {
     this.expectedDigest = config.metricsBearerToken
-      ? createHash("sha256").update(config.metricsBearerToken).digest()
+      ? digestMetricsToken(config.metricsBearerToken)
       : undefined;
   }
 
@@ -30,16 +30,7 @@ export class MetricsTokenGuard implements CanActivate {
     if (!this.expectedDigest) throw new NotFoundException();
 
     const request = context.switchToHttp().getRequest<Request>();
-    const header = request.headers.authorization;
-    const match =
-      typeof header === "string"
-        ? /^Bearer ([\x21-\x7E]{32,256})$/.exec(header)
-        : null;
-    const suppliedDigest = createHash("sha256")
-      .update(match?.[1] ?? "")
-      .digest();
-
-    if (!timingSafeEqual(this.expectedDigest, suppliedDigest)) {
+    if (!matchesMetricsToken(request.headers.authorization, this.expectedDigest)) {
       throw new UnauthorizedException(
         "A valid metrics bearer token is required.",
       );
