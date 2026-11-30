@@ -57,6 +57,10 @@ async function main() {
   const { ingestApiKey, port, redis } = loadAppConfig();
   if (!ingestApiKey) throw new Error('INGEST_API_KEY is required.');
   const total = positiveInteger('BENCH_EVENTS', 1_000, 100_000);
+  const targetRps =
+    process.env.BENCH_TARGET_RPS === undefined
+      ? undefined
+      : positiveInteger('BENCH_TARGET_RPS', 1, 100_000);
   const concurrency = Math.min(
     total,
     positiveInteger('BENCH_CONCURRENCY', 25, 1_000),
@@ -95,11 +99,18 @@ async function main() {
     streamError = error;
   });
 
-  async function send() {
+  async function send(started) {
     while (next < total) {
+      const scheduled = targetRps && started + (next * 1_000) / targetRps;
       next += 1;
+      if (scheduled !== undefined) {
+        const waitMs = Math.ceil(scheduled - performance.now());
+        if (waitMs > 0) await delay(waitMs);
+      }
       const eventId = randomUUID();
       const job = { started: performance.now() };
+      if (scheduled !== undefined)
+        job.dispatchLagMs = Math.max(0, job.started - scheduled);
       jobs.set(eventId, job);
       let status = 'network_error';
       try {
@@ -150,7 +161,7 @@ async function main() {
     });
 
     const started = performance.now();
-    await Promise.all(Array.from({ length: concurrency }, send));
+    await Promise.all(Array.from({ length: concurrency }, () => send(started)));
     const admissionDuration = performance.now() - started;
     const accepted = [...jobs.values()].filter((job) => job.accepted);
     const drainDeadline = performance.now() + timeoutMs;
@@ -175,6 +186,12 @@ async function main() {
         {
           sent: total,
           concurrency,
+          ...(targetRps && {
+            targetRps,
+            p95DispatchLagMs: p95(
+              [...jobs.values()].map((job) => job.dispatchLagMs),
+            ),
+          }),
           statuses,
           accepted: accepted.length,
           completed: completed.length,

@@ -53,6 +53,8 @@ A coleta da fila é feita no momento do scrape. Se Redis estiver indisponível, 
 | `hteda_worker_retry_attempts_total` | Tentativas adicionais iniciadas. O redrive zera os contadores do job e inicia um novo ciclo |
 | `hteda_worker_stalled_jobs_total` | Notificações de jobs stalled emitidas pelos workers |
 | `hteda_worker_active_attempts`, `hteda_worker_concurrency` | Ocupação e capacidade configurada de cada processo |
+| `hteda_order_enqueue_to_commit_seconds` | Histograma do tempo entre o timestamp original do job e a confirmação do commit de uma nova projeção de pedido |
+| `hteda_order_enqueue_to_commit_invalid_timestamp_total` | Projeções omitidas do histograma por timestamp inválido ou no futuro |
 
 Colete cada instância com um rótulo `instance` distinto. Some a taxa dos contadores dos workers. Para a profundidade e a idade da mesma fila Redis, use o máximo entre as réplicas da API, já que todas leem o mesmo estado. Filtre as consultas pelo ambiente ou pelo cluster antes de agregar.
 
@@ -101,7 +103,21 @@ promtool test rules ops/prometheus/alerts.test.yml
 ### Objetivos a validar
 
 - **Disponibilidade de ingestão:** candidato de 99,9% em 30 dias, medido por respostas `2xx` sobre `2xx + 5xx` em `POST /events`, por ambiente e fila. Acompanhe `429` nos logs estruturados para detectar saturação da cota.
-- **Espera na fila:** use 30 segundos como limiar operacional inicial e calibre com carga sustentada e requisitos do consumidor. Essa métrica observa o job mais antigo no estado `waiting`; o objetivo de tempo entre aceite e efeito persistido depende de uma métrica de ponta a ponta.
+- **Tempo até gravar o pedido:** candidato inicial de 99% dos commits observados em até 5 segundos. Use a proporção abaixo, a idade da fila e a taxa de falhas para acompanhar o fluxo.
+
+```promql
+sum by (environment, queue) (
+  increase(hteda_order_enqueue_to_commit_seconds_bucket{job="hteda-worker",le="5"}[1h])
+)
+/
+sum by (environment, queue) (
+  increase(hteda_order_enqueue_to_commit_seconds_count{job="hteda-worker"}[1h])
+)
+```
+
+O relógio começa no timestamp que o BullMQ atribui ao job na publicação, pouco antes da confirmação no Redis. O relógio termina quando o worker recebe a confirmação do commit do Postgres. A medida inclui espera e retries anteriores a um commit bem-sucedido. Uma reentrega de um pedido já persistido mantém a contagem original.
+
+Sincronize os relógios da API e dos workers. Monitore o contador de timestamps inválidos para detectar amostras descartadas. Se o processo cair depois do commit e antes de registrar a amostra, a métrica pode perder aquele pedido. A proporção acompanha commits observados. Para um compromisso sobre todos os eventos aceitos, ainda é preciso medir falhas terminais e observar resultados de forma durável.
 
 ## Correlação e atualização
 

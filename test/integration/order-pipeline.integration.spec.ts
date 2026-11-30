@@ -37,6 +37,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   const eventIds: string[] = [];
   const attemptRequestIds = new Map<string, Array<string | undefined>>();
   let failAfterCommit: string | undefined;
+  let failBeforeCommit: string | undefined;
   let rejectUntilRedrive: string | undefined;
 
   before(async () => {
@@ -71,13 +72,18 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       attemptRequestIds.set(event.eventId, requestIds);
       if (event.eventId === rejectUntilRedrive)
         throw new PermanentEventError('Simulated permanent failure.');
-      await processEvent(event);
+      if (event.eventId === failBeforeCommit) {
+        failBeforeCommit = undefined;
+        throw new Error('Simulated failure before opening the transaction.');
+      }
+      const result = await processEvent(event);
       if (event.eventId === failAfterCommit) {
         failAfterCommit = undefined;
         throw new Error(
           'Simulated failure after commit and before BullMQ acknowledgement.',
         );
       }
+      return result;
     };
   });
 
@@ -131,6 +137,14 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       await delay(50);
     }
     throw new Error(`Job did not become ${state}: ${eventId}`);
+  }
+
+  async function scrapeWorkerMetrics() {
+    const response = await fetch(workerMetricsUrl, {
+      headers: { authorization: `Bearer ${metricsToken}` },
+    });
+    assert.equal(response.status, 200);
+    return response.text();
   }
 
   it('survives redelivery after commit, exposes the projection and counts admissions', async () => {
@@ -201,11 +215,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     assert.equal(rolledBack?.rowCount, 0);
 
     assert.equal((await fetch(workerMetricsUrl)).status, 401);
-    const workerScrape = await fetch(workerMetricsUrl, {
-      headers: { authorization: `Bearer ${metricsToken}` },
-    });
-    assert.equal(workerScrape.status, 200);
-    const workerExposition = await workerScrape.text();
+    const workerExposition = await scrapeWorkerMetrics();
     for (const outcome of ['completed', 'retryable_error', 'permanent_error']) {
       assert.match(
         workerExposition,
@@ -222,21 +232,63 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     }
     assert.match(workerExposition, /hteda_worker_retry_attempts_total 1\n/);
     assert.match(workerExposition, /hteda_worker_active_attempts 0\n/);
+    assert.match(
+      workerExposition,
+      /hteda_order_enqueue_to_commit_seconds_count 0\n/,
+    );
     assert.doesNotMatch(workerExposition, new RegExp(requestId));
   });
 
-  it('consumes jobs written before request correlation was added', async () => {
+  it('measures the original waiting time on a legacy job once across retry and replay', async () => {
     const event = orderEvent();
+    failBeforeCommit = event.eventId;
     assert.ok(queue);
     await queue.add(
       PROCESS_EVENT_JOB_NAME,
       { event, fingerprint: fingerprintEvent(event) },
       {
         jobId: event.eventId,
+        timestamp: Date.now() - 10_000,
+        attempts: 2,
       },
     );
+    const job = await waitForJob(event.eventId, 'completed');
+    assert.equal(job.attemptsMade, 2);
+    assert.deepEqual(attemptRequestIds.get(event.eventId), [
+      undefined,
+      undefined,
+    ]);
+    const first = await scrapeWorkerMetrics();
+    assert.match(first, /hteda_order_enqueue_to_commit_seconds_count 1\n/);
+    assert.match(
+      first,
+      /hteda_order_enqueue_to_commit_seconds_bucket\{le="5"\} 0\n/,
+    );
+
+    await job.remove();
+    assert.equal((await post(event)).status, 202);
     await waitForJob(event.eventId, 'completed');
-    assert.deepEqual(attemptRequestIds.get(event.eventId), [undefined]);
+    assert.match(
+      await scrapeWorkerMetrics(),
+      /hteda_order_enqueue_to_commit_seconds_count 1\n/,
+    );
+  });
+
+  it('records a future job timestamp without treating it as a fast commit', async () => {
+    const event = orderEvent();
+    assert.ok(queue);
+    await queue.add(
+      PROCESS_EVENT_JOB_NAME,
+      { event, fingerprint: fingerprintEvent(event) },
+      { jobId: event.eventId, timestamp: Date.now() + 60_000 },
+    );
+    await waitForJob(event.eventId, 'completed');
+    const metrics = await scrapeWorkerMetrics();
+    assert.match(metrics, /hteda_order_enqueue_to_commit_seconds_count 1\n/);
+    assert.match(
+      metrics,
+      /hteda_order_enqueue_to_commit_invalid_timestamp_total 1\n/,
+    );
   });
 
   it('lists a permanent failure and redrives it with an audit trail', async () => {

@@ -31,6 +31,17 @@ export class WorkerMetricsService {
     help: 'Worker attempts started after a prior attempt.',
     registers: [this.registry],
   });
+  private readonly orderCommitLatency = new Histogram({
+    name: 'hteda_order_enqueue_to_commit_seconds',
+    help: 'Time from the original job timestamp to acknowledgement of a new order projection commit.',
+    buckets: [0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120],
+    registers: [this.registry],
+  });
+  private readonly invalidOrderTimestamps = new Counter({
+    name: 'hteda_order_enqueue_to_commit_invalid_timestamp_total',
+    help: 'New order projections omitted from the latency histogram due to an invalid or future job timestamp.',
+    registers: [this.registry],
+  });
   private readonly stalls = new Counter({
     name: 'hteda_worker_stalled_jobs_total',
     help: 'Stalled job notifications emitted by this worker.',
@@ -76,6 +87,15 @@ export class WorkerMetricsService {
 
   recordStall(): void {
     this.stalls.inc();
+  }
+
+  recordOrderCommit(enqueuedAt: number): void {
+    const elapsed = Date.now() - enqueuedAt;
+    if (!Number.isFinite(enqueuedAt) || elapsed < 0) {
+      this.invalidOrderTimestamps.inc();
+      return;
+    }
+    this.orderCommitLatency.observe(elapsed / 1_000);
   }
 
   metrics(): Promise<string> {

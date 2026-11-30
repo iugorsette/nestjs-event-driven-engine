@@ -25,7 +25,9 @@ BENCH_EVENTS=1000 BENCH_CONCURRENCY=25 npm run benchmark
 kill "$WORKER_PID" "$API_PID"
 ```
 
-`BENCH_BASE_URL` aponta para outra porta, se necessário. `BENCH_DRAIN_TIMEOUT_MS` controla o prazo de conclusão após o envio, com padrão de 30 segundos. O comando retorna código diferente de zero se algum evento não concluir. O limite de admissão é por IP e por minuto; execuções sucessivas compartilham a cota da janela Redis.
+`BENCH_BASE_URL` aponta para outra porta, se necessário. `BENCH_DRAIN_TIMEOUT_MS` controla o prazo de conclusão após o envio, com padrão de 30 segundos. O comando retorna código diferente de zero se algum evento não concluir. O limite de admissão é por IP e por minuto. Execuções sucessivas compartilham a cota da janela Redis.
+
+Para enviar a uma taxa planejada, use `BENCH_TARGET_RPS`. Por exemplo, configure a API com `INGEST_RATE_LIMIT_PER_MINUTE=20000` e execute `BENCH_EVENTS=12000 BENCH_TARGET_RPS=200 BENCH_CONCURRENCY=25 npm run benchmark` para cerca de 60 segundos. A concorrência limita o número de envios em andamento. Se o gerador ficar atrás da taxa alvo, os envios atrasados são feitos quando houver capacidade e o atraso p95 aparece em `p95DispatchLagMs`.
 
 ## Resultados locais
 
@@ -39,3 +41,18 @@ Medição em 30 de novembro de 2026 em um host Linux x86-64 com 32 CPUs lógicas
 Os dois cenários concluíram todos os eventos. A segunda execução começou com os jobs terminais da primeira ainda retidos no Redis. O delta final de memória foi de cerca de 1,9 MiB por lote de 1.000 eventos nesse teste. Esse delta inclui custos do Redis além do payload e serve como referência inicial de capacidade.
 
 O throughput de conclusão conta o período do primeiro envio até a última conclusão observada. Backlog e idade são amostrados a cada 100 ms, então picos entre amostras podem passar despercebidos. Os números refletem uma execução curta por cenário. Capacidade sustentada, saturação de memória e comportamento durante failover exigem medições específicas.
+
+## Ensaio com taxa fixa
+
+No mesmo ambiente local, um worker com concorrência 5 concluiu **12.000 de 12.000 pedidos** em aproximadamente 60 segundos, à taxa medida de **199,99 conclusões/s**. O gerador enviou 200 eventos/s com até 25 solicitações em andamento. A fila chegou a três jobs pendentes ou ativos na maior amostra.
+
+| Indicador | Resultado |
+| --- | ---: |
+| Atraso p95 no gerador | 1,11 ms |
+| Admissão HTTP p95 | 5,17 ms |
+| Do envio HTTP à conclusão observada no BullMQ, p95 | 9,04 ms |
+| Da publicação do job ao commit, em até 10 ms | 11.983 de 12.000 |
+| Da publicação do job ao commit, em até 25 ms | 12.000 de 12.000 |
+| Memória Redis, base → pico | 2,56 → 21,77 MiB |
+
+As duas linhas de commit vêm dos buckets do histograma no worker. O p95 ponta a ponta do gerador começa no envio HTTP e termina quando ele recebe o evento de conclusão do BullMQ. Este ensaio caracteriza a carga de 200 eventos/s por um minuto. Para medir capacidade sustentada, aumente a duração e repita com payloads representativos e variações de carga.

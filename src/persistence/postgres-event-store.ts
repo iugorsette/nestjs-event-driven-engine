@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
   EventProcessorPort,
+  EventProcessingResult,
   PermanentEventError,
 } from '../events/application/event-processor.port';
 import { IngestEventDto } from '../events/dto/ingest-event.dto';
@@ -36,7 +37,7 @@ function parseOrderCreated(event: IngestEventDto): OrderCreated | undefined {
 export class PostgresEventStore implements EventProcessorPort {
   constructor(private readonly pool: PostgresPool) {}
 
-  async process(event: IngestEventDto): Promise<void> {
+  async process(event: IngestEventDto): Promise<EventProcessingResult> {
     const order = parseOrderCreated(event);
     const fingerprint = fingerprintEvent(event);
     const client = await this.pool.connect();
@@ -69,6 +70,7 @@ export class PostgresEventStore implements EventProcessorPort {
         }
       }
       await client.query('commit');
+      return { effectPersisted: receipt.rowCount === 1 && order !== undefined };
     } catch (error) {
       try {
         await client.query('rollback');

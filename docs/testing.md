@@ -35,7 +35,7 @@ npm run test:redis
 docker compose down
 ```
 
-A suíte ponta a ponta sobe o `AppModule` e o módulo real do worker e usa Postgres e Redis. Ela exercita a leitura autenticada da projeção, uma falha após o commit, os scrapes autenticados, a correlação do ID de requisição em retries, o consumo de jobs antigos, rollback de conflito de pedido, redrive e reenvio após remoção do job no Redis. Use serviços locais dedicados ao teste.
+A suíte ponta a ponta sobe o `AppModule` e o módulo real do worker e usa Postgres e Redis. Ela exercita a leitura autenticada da projeção, falhas antes e depois do commit, os scrapes autenticados, correlação em retries, jobs antigos, rollback, redrive e reenvio após remoção do job. Os testes de latência verificam o timestamp original, a contagem única em replay e o descarte de timestamps no futuro. Use serviços locais dedicados ao teste.
 
 ```bash
 docker compose up -d --wait

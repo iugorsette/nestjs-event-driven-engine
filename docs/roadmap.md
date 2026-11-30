@@ -63,7 +63,8 @@ As etapas são incrementais. Cada uma deve resultar em código, documentação, 
 - [x] Propagar `requestId` da API aos logs do worker.
 - Incorporar tracing distribuído.
 - [x] Entregar configuração local do Prometheus, alertas testados em CI e procedimentos iniciais de resposta.
-- Calibrar os objetivos de serviço com carga sustentada e instrumentar a latência entre aceite e efeito persistido.
+- [x] Medir o tempo da publicação do job até o commit da projeção `order.created` e documentar o indicador no Prometheus.
+- Calibrar objetivos de serviço com ensaios mais longos e medir o resultado de todos os eventos aceitos.
 - Integrar o SDK NestJS Observe: chave de desenvolvimento separada, módulo e hook de instrumentação, shutdown hooks, verificação de telemetria local e decisões registradas de privacidade/redaction.
 
 ## 8. Endurecimento e publicação — planejado

@@ -65,7 +65,10 @@ export class EventIngestionWorker
 
     try {
       event = await this.parseJob(job);
-      await this.eventProcessor.process(event);
+      const result = await this.eventProcessor.process(event);
+      if (event.eventType === 'order.created' && result.effectPersisted) {
+        this.metrics.recordOrderCommit(job.timestamp);
+      }
       this.logger.log({
         event: 'event.processing.completed',
         eventId: event.eventId,
