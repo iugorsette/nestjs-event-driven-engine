@@ -1,19 +1,33 @@
 # High-Throughput Event-Driven Engine
 
-Motor de processamento assíncrono de eventos em NestJS e TypeScript, com execução local, benchmark e ensaio de recuperação reproduzíveis.
+API de ingestão assíncrona de eventos de pedidos, construída com NestJS e TypeScript. A API confirma a publicação no BullMQ/Redis e um worker processa o evento em segundo plano. O pedido fica disponível para consulta no PostgreSQL após o processamento.
 
-## Estado atual
+**Benchmark local.** Um processo de API e um worker com concorrência 5 concluíram **12.000 de 12.000 eventos** em cerca de 60 segundos. O **p95 foi de 9,04 ms** entre o envio HTTP e a conclusão observada no BullMQ. [Resultados e metodologia](docs/benchmark.md#ensaio-com-taxa-fixa)
 
-A API recebe eventos autenticados em `POST /events` e os publica no BullMQ/Redis, com limitação de tráfego, deduplicação e retenção. Um worker separado processa `order.created` e grava a projeção e o registro de idempotência na mesma transação em Postgres. A projeção fica disponível em `GET /orders/:orderId`. A operação inclui redrive de jobs falhos, probes de saúde, logs correlacionados, métricas e alertas Prometheus e tracing opcional com OpenTelemetry.
+## Fluxo de um pedido
 
-## Requisitos
+```mermaid
+flowchart LR
+    Client["Produtor HTTP"] -->|POST /events| API["API NestJS"]
+    API --> Queue["BullMQ / Redis"]
+    Queue --> Worker["Worker NestJS"]
+    Worker --> DB["PostgreSQL"]
+    Reader["Cliente HTTP"] -->|"GET /orders/{orderId}"| API
+    API -->|Consulta| DB
+```
 
-- Node.js 20.19+, 22.12+ ou 24+
-- npm 10 ou superior
+- **Aceitação assíncrona.** `POST /events` retorna `202 Accepted` após a confirmação da fila. A gravação do pedido acontece no worker.
+- **Processamento idempotente.** O worker grava o pedido e o recibo do evento na mesma transação. Se o mesmo evento for reentregue após o commit, o recibo permite reconhecer o processamento anterior sem duplicar o efeito.
+
+A API usa autenticação Bearer e rate limiting distribuído. A operação inclui reenvio de jobs falhos, logs correlacionados, métricas e alertas Prometheus e tracing opcional com OpenTelemetry. [Arquitetura e decisões técnicas](docs/architecture.md) · [Observabilidade](docs/features/observability.md)
 
 ## Executar localmente
 
+**Pré-requisitos** — Node.js 20.19+, 22.12+ ou 24+, npm 10 ou superior, Docker com Compose, Git, `curl` e OpenSSL.
+
 ```bash
+git clone https://github.com/iugorsette/nestjs-event-driven-engine.git
+cd nestjs-event-driven-engine
 test -f .env || cp .env.example .env
 npm ci
 docker compose up -d --wait
@@ -21,57 +35,50 @@ npm run build
 npm run db:migrate
 ```
 
-Configure `INGEST_API_KEY` no arquivo `.env` com uma chave gerada, por exemplo `openssl rand -hex 32`, e inicie a API:
+Gere uma chave com `openssl rand -hex 32`, preencha `INGEST_API_KEY` no `.env` e inicie a API.
 
 ```bash
 npm run start:dev
 ```
 
-Verifique `http://localhost:3000/health/live` para liveness e `/health/ready` para confirmar acesso ao Redis; ambas respondem `{"status":"ok"}` quando saudáveis. Configure a mesma chave no shell para enviar uma amostra: `export INGEST_API_KEY='<valor configurado no .env>'`.
-
-Em outro terminal, inicie o consumidor com `npm run start:worker:dev`. Envie eventos com `POST /events` e `Authorization: Bearer <INGEST_API_KEY>`; a API responde `202` depois de confirmar a publicação no Redis.
-
-Envie um pedido e consulte a projeção assim que o worker processar o evento. Enquanto estiver na fila, a consulta pode responder `404`.
+Em outro terminal, na raiz do projeto, inicie o worker.
 
 ```bash
-ORDER_ID="ord-$(node -p "crypto.randomUUID()")"
-EVENT_ID="$(node -p "crypto.randomUUID()")"
+npm run start:worker:dev
+```
+
+As rotas `/health/live` e `/health/ready` respondem com `{"status":"ok"}` quando saudáveis. A primeira verifica o processo da API e a segunda verifica o Redis. Para alterar portas ou configurar métricas, consulte o [guia de configuração](docs/configuration.md).
+
+### Enviar e consultar um pedido
+
+Em um terceiro terminal, configure a chave do `.env` e envie um evento `order.created`.
+
+```bash
+export INGEST_API_KEY='<valor configurado no .env>'
+ORDER_ID="ord-$(node -p 'crypto.randomUUID()')"
+EVENT_ID="$(node -p 'crypto.randomUUID()')"
+OCCURRED_AT="$(date -u +%FT%TZ)"
+
 curl -i http://localhost:3000/events \
   -H "Authorization: Bearer $INGEST_API_KEY" \
   -H 'Content-Type: application/json' \
-  -d "{\"eventId\":\"$EVENT_ID\",\"eventType\":\"order.created\",\"schemaVersion\":1,\"occurredAt\":\"$(date -u +%FT%TZ)\",\"payload\":{\"orderId\":\"$ORDER_ID\",\"totalCents\":4200}}"
-curl -i -H "Authorization: Bearer $INGEST_API_KEY" "http://localhost:3000/orders/$ORDER_ID"
+  -d "{\"eventId\":\"$EVENT_ID\",\"eventType\":\"order.created\",\"schemaVersion\":1,\"occurredAt\":\"$OCCURRED_AT\",\"payload\":{\"orderId\":\"$ORDER_ID\",\"totalCents\":4200}}"
 ```
 
-Use `npm test` para a suíte padrão, `npm run test:redis` para a integração com Redis e `npm run test:e2e` para o fluxo API → Redis → worker → Postgres, incluindo reentrega após commit e redrive.
+A resposta é `202 Accepted` com o `eventId` enviado e `"status":"accepted"`. Consulte o pedido no mesmo terminal.
 
-Após o build, `npm run drill:recovery` executa uma queda abrupta do worker, a recuperação dos jobs e a restauração do Postgres em um ambiente Docker descartável. O ensaio usa portas efêmeras e é independente do Compose local.
+```bash
+curl -i -H "Authorization: Bearer $INGEST_API_KEY" \
+  "http://localhost:3000/orders/$ORDER_ID"
+```
 
-O Redis local é iniciado com AOF (`appendfsync everysec`) e política `noeviction`. Essa configuração é para desenvolvimento e pode perder até cerca de um segundo de gravações em uma falha abrupta; ajuste persistência, memória e replicação para o RPO/RTO do ambiente de produção.
+Após o processamento, a resposta é `200 OK` com `orderId`, `eventId`, `totalCents` e `occurredAt`. Se receber `404` enquanto o evento aguarda processamento, tente a consulta novamente.
 
-## Configuração
+## Testes e recuperação
 
-| Variável | Descrição | Padrão |
-| --- | --- | --- |
-| `NODE_ENV` | `development`, `test` ou `production` | `development` |
-| `PORT` | Porta HTTP (inteiro de 1 a 65535) | `3000` |
-| `CORS_ORIGINS` | Origens HTTP(S) exatas, separadas por vírgula e sem caminho | vazio |
-| `TRUSTED_PROXY_CIDRS` | IPs/CIDRs dos proxies reversos confiáveis | vazio (não confia em proxy) |
-| `REDIS_URL` | URL `redis://` local ou `rediss://` com TLS em produção | `redis://localhost:6379/0` |
-| `POSTGRES_HOST_PORT` | Porta do Postgres do Compose no host | `15432` |
-| `DATABASE_URL` | URL Postgres. Em produção, configure a credencial e `sslmode=verify-full` | `postgresql://hteda:hteda@127.0.0.1:15432/hteda` |
-| `INGEST_RATE_LIMIT_PER_MINUTE` | Cota por IP para `POST /events` | `30` |
-| `WORKER_CONCURRENCY` | Limite de jobs simultâneos por processo worker (1 a 100) | `5` |
-| `INGEST_API_KEY` | Segredo do produtor, obrigatório para a API em produção e com 32 a 256 caracteres imprimíveis | não definido |
-| `INGEST_API_KEY_PREVIOUS` | Chave anterior aceita durante uma rotação gradual | não definido |
-| `METRICS_BEARER_TOKEN` | Protege `GET /metrics`; sem token a rota fica desabilitada | não definido |
-| `WORKER_METRICS_PORT` | Habilita o listener Prometheus do worker e requer `METRICS_BEARER_TOKEN` | desabilitado |
-| `WORKER_METRICS_HOST` | IP de bind do listener Prometheus do worker | `127.0.0.1` |
-| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | URL completa do coletor OTLP/HTTP para traces da API e do worker | desabilitado |
-
-Se `CORS_ORIGINS` estiver vazio, CORS fica desativado. Sem `TRUSTED_PROXY_CIDRS`, o rate limiter usa o endereço do socket e ignora cabeçalhos encaminhados. Configure apenas os CIDRs reais dos proxies que sanitizam `X-Forwarded-For`; não use `0.0.0.0/0` ou `::/0`. Valores inválidos interrompem a inicialização.
-
-O Postgres do Compose usa a porta `15432` no host e `5432` dentro do contêiner. Se uma `DATABASE_URL` local já apontava para a porta antiga do Compose, atualize-a para `15432` ou deixe-a sem definir para usar `POSTGRES_HOST_PORT`.
+- `npm test` executa a suíte padrão. `npm run test:redis` testa a integração com Redis.
+- Com a infraestrutura local e a migração prontas, `npm run test:e2e` valida o fluxo completo, incluindo reentrega após o commit e reenvio de jobs falhos. [Guia de testes](docs/testing.md)
+- Após o build, `npm run drill:recovery` exercita a queda abrupta do worker, a recuperação dos jobs e a restauração do PostgreSQL em contêineres descartáveis. [Procedimento do ensaio](docs/recovery.md)
 
 ## Documentação
 
@@ -83,5 +90,5 @@ O Postgres do Compose usa a porta `15432` no host e `5432` dentro do contêiner.
 - [Catálogo de features atuais e planejadas](docs/features/README.md)
 - [Observabilidade operacional e métricas](docs/features/observability.md)
 - [Benchmark reproduzível e resultados locais](docs/benchmark.md)
-- [Ensaio de recuperação e resultados](docs/recovery.md)
+- [Ensaio de recuperação](docs/recovery.md)
 
