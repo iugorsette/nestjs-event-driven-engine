@@ -20,12 +20,13 @@ Este documento distingue controles já configurados de controles planejados. Con
 | Persistência | Implementado | A projeção em Postgres usa consultas parametrizadas e grava o efeito junto com o recibo de idempotência. | Separe credenciais de leitura, escrita e migração na implantação. |
 | Recuperação de jobs | Implementado | Jobs terminais ficam disponíveis para investigação e redrive com justificativa registrada. A deduplicação por fila segue a retenção e os recibos persistidos protegem o replay. | Guarde o registro operacional se a auditoria precisar superar a retenção do job. |
 | Observabilidade | Implementado | Scrapes Prometheus exigem Bearer, há regras de alerta testadas e o tracing OTLP é opcional. | Restrinja a coleta a rede privada e configure entrega de alertas e destino OTLP na topologia escolhida. |
+| Dependências | Implementado | A CI executa `npm audit` e falha com alertas de severidade alta ou crítica. | A auditoria usa os avisos conhecidos pelo registro npm. |
 
 ## Pendências de produção
 
 - Autorização multi-tenant, credenciais individuais e rotação independente por produtor.
 - Política de retenção e backup dos recibos dimensionada ao volume e à janela de replay.
-- Verificações automatizadas de dependências e revisão dos limites, timeouts e cabeçalhos na borda escolhida.
+- Revisão dos limites, timeouts e cabeçalhos na borda escolhida.
 
 ## Regras para as próximas etapas
 

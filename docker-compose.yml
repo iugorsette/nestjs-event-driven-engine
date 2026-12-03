@@ -1,3 +1,12 @@
+x-app: &app
+  image: hteda:${HTEDA_IMAGE_TAG:-local}
+  pull_policy: never
+  profiles: [app]
+  environment: &app-environment
+    NODE_ENV: development
+    REDIS_URL: redis://redis:6379/0
+    DATABASE_URL: postgresql://hteda:hteda@postgres:5432/hteda
+
 services:
   redis:
     image: redis:7.4-alpine
@@ -35,6 +44,38 @@ services:
       interval: 3s
       timeout: 3s
       retries: 10
+  migrate:
+    <<: *app
+    command: [node, dist/persistence/migrate.js]
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *app
+    build: .
+    environment:
+      <<: *app-environment
+      INGEST_API_KEY: ${INGEST_API_KEY:-}
+      INGEST_RATE_LIMIT_PER_MINUTE: ${INGEST_RATE_LIMIT_PER_MINUTE:-30}
+    ports:
+      - "127.0.0.1:${HTEDA_API_HOST_PORT:-3000}:3000"
+    depends_on: &app-dependencies
+      redis:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health/ready').then(r => { if (!r.ok) process.exitCode = 1 })"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+  worker:
+    <<: *app
+    command: [node, dist/worker.js]
+    environment:
+      <<: *app-environment
+      WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-5}
+    depends_on: *app-dependencies
 
 volumes:
   redis-data:

@@ -19,4 +19,6 @@ O publicador roda no processo do worker e lê os registros confirmados pelo Post
 
 Réplicas reservam registros pendentes com `FOR UPDATE SKIP LOCKED`. A reserva expira em 30 segundos e a chamada ao Redis fica fora da transação. Em caso de erro, o publicador registra `outbox.publish.retry` e agenda nova tentativa após cinco segundos. Se o Redis receber o evento antes de uma queda do publicador, a próxima tentativa usa o mesmo `eventId` como `jobId`. O BullMQ deduplica enquanto o job existir. Consumidores devem usar o `eventId` para idempotência e tolerar reentregas e mudanças de ordem.
 
+Réplicas que compartilham o mesmo banco Postgres devem publicar no mesmo Redis e banco lógico. Para testar outro destino Redis, isole também o banco Postgres para que o publicador da aplicação não reserve os registros da outbox do teste.
+
 Para conferir um envio, consulte `event_outbox` pelo `source_event_id` retornado no `POST /events`. `published_at` registra a confirmação do Redis. A fila `order-events` fica disponível para consumidores downstream e acumula jobs pendentes até que sejam consumidos. Em produção, monitore a idade dos registros pendentes, a profundidade da fila e o volume de registros publicados no Postgres. A confirmação tem os limites de durabilidade do Redis descritos na documentação da fila. [Fila e workers](queue-and-workers.md)

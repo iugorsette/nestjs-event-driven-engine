@@ -50,6 +50,12 @@ npm run start:worker:dev
 
 As rotas `/health/live` e `/health/ready` respondem com `{"status":"ok"}` quando saudáveis. A primeira verifica o processo da API e a segunda verifica o Redis. Para alterar portas ou configurar métricas, consulte o [guia de configuração](docs/configuration.md).
 
+Para rodar a API e o worker também em contêineres, use o perfil local `app` depois de configurar `INGEST_API_KEY` no `.env`. O Compose aguarda a migração do Postgres antes de iniciar os dois processos.
+
+```bash
+docker compose --profile app up -d --build --wait
+```
+
 ### Enviar e consultar um pedido
 
 Em um terceiro terminal, configure a chave do `.env` e envie um evento `order.created`.

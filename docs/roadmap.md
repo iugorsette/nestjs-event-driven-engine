@@ -1,5 +1,7 @@
 # Roadmap
 
+O Docker local é o ambiente permanente do projeto. Os desenhos de AWS e GCP documentam possibilidades de escala para fins de estudo. [Arquitetura](architecture.md#estratégia-de-deploy-e-escala-proposta)
+
 ## Implementação validada
 
 | Área | Disponível |
@@ -9,17 +11,21 @@
 | Fila e workers | Processos separados, concorrência configurável, retries com jitter, encerramento gracioso, retenção de concluídos por 7 dias e falhos por 30 dias, expurgo e redrive auditável |
 | Persistência | Projeção de `order.created` v1, recibo de idempotência e outbox na mesma transação Postgres. Publicação de `order.projected` v1 e leitura autenticada |
 | Observabilidade | Logs com `requestId` e `traceId` quando há contexto, métricas da API, fila e workers, latência até o commit, alertas Prometheus e exportação OpenTelemetry opcional |
-| Validação | CI com lint, build, suítes HTTP, Redis e Postgres e validação de regras Prometheus. Benchmark e ensaio de recuperação reproduzíveis localmente |
+| Validação | CI com auditoria de dependências, lint, build, suítes HTTP, Redis e Postgres e validação de regras Prometheus |
 
 Veja a documentação de cada recurso e os resultados locais no catálogo, no benchmark e no ensaio de recuperação. [Catálogo](features/README.md) · [Benchmark](benchmark.md) · [Recuperação](recovery.md)
 
-## Pendências para produção
+## Validação no Docker local
 
-1. **Recuperação e retenção.** Medir perda e tempo de recuperação em caso de queda ou failover do Redis. Definir frequência e retenção dos backups, testar restore do Postgres em outra instância com volume representativo e reconciliar o ponto recuperado com a janela de replay e o ciclo de vida dos recibos.
-2. **Capacidade e objetivos de serviço.** Executar carga prolongada com payloads e perfis de pico representativos. Medir o desfecho de todos os eventos aceitos, incluindo falhas terminais e efeitos aplicados durante interrupções. Calibrar os objetivos e limiares dos alertas a partir desses resultados.
-3. **Deploy e segurança operacional.** Empacotar API e worker para a topologia escolhida. Definir CIDRs de proxy e validar sanitização de headers, gestão de segredos, acessos de banco, limites e timeouts. Automatizar verificações de segurança e configurar destinos de notificação dos alertas.
+- **Recuperação e replay.** O Redis recuperou os 150 jobs recém-aceitos após um reinício abrupto. O Postgres foi restaurado em outro contêiner com 24.150 registros em cada uma das três tabelas verificadas. O ensaio separado verificou o replay idempotente e a publicação de um evento pendente da outbox após o restore. [Ensaio de recuperação](recovery.md#resultados-em-docker-local)
+- **Capacidade.** O benchmark local aceitou e concluiu 24.000 eventos sintéticos a 200 envios/s, com dez segundos de pausa do worker. [Teste de carga](benchmark.md#carga-em-docker-com-pausa-do-worker)
+- **Empacotamento e segurança.** O perfil `app` usa uma imagem para a API e o worker, executa a migração antes de iniciar os processos e expõe a API apenas no loopback. A CI tem uma etapa de auditoria de dependências. [Como executar](../README.md#executar-localmente) · [Segurança](security.md)
 
-A estratégia de AWS e GCP já está documentada como proposta. As decisões de capacidade, orçamento e infraestrutura dependem de um ambiente concreto. [Arquitetura](architecture.md#estratégia-de-deploy-e-escala-proposta)
+## Melhorias opcionais no ambiente local
+
+- Definir frequência e retenção de backups se os dados locais precisarem ser preservados entre ensaios.
+- Repetir o teste de interrupção do Redis e ampliar a carga com durações, picos e payloads variados se o objetivo for medir os limites do ambiente local.
+- Ajustar limiares e configurar a entrega de alertas se a stack local for monitorada continuamente.
 
 ## Extensões condicionais
 

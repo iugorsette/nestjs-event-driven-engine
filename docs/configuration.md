@@ -26,4 +26,4 @@ O Postgres do Compose usa a porta `15432` no host e `5432` dentro do contêiner.
 
 ## Redis local
 
-O Redis do Compose usa AOF (`appendfsync everysec`) e a política `noeviction`. Em uma falha abrupta, essa configuração pode perder cerca de um segundo de gravações. Para os critérios de persistência e recuperação em produção, consulte o [roadmap](roadmap.md#pendências-para-produção).
+O Redis do Compose usa AOF (`appendfsync everysec`) e a política `noeviction`. Em uma falha abrupta, essa configuração pode perder cerca de um segundo de gravações. Os resultados do teste de recuperação local estão no [roadmap](roadmap.md#validação-no-docker-local).

@@ -56,3 +56,18 @@ No mesmo ambiente local, um worker com concorrência 5 concluiu **12.000 de 12.0
 | Memória Redis, base → pico | 2,56 → 21,77 MiB |
 
 As duas linhas de commit vêm dos buckets do histograma no worker. O p95 ponta a ponta do gerador começa no envio HTTP e termina quando ele recebe o evento de conclusão do BullMQ. Este ensaio caracteriza a carga de 200 eventos/s por um minuto. Para medir capacidade sustentada, aumente a duração e repita com payloads representativos e variações de carga.
+
+## Carga em Docker com pausa do worker
+
+Em 3 de dezembro de 2026, o perfil `app` processou 24.000 eventos sintéticos em cerca de 120 segundos, com 200 envios/s, até 25 requisições simultâneas e concorrência 5 no worker. O worker ficou pausado por dez segundos durante o envio e a API continuou aceitando eventos.
+
+| Indicador | Resultado |
+| --- | ---: |
+| Eventos aceitos e concluídos | 24.000 de 24.000 |
+| Falhas terminais e jobs pendentes ao final | 0 |
+| Admissão HTTP p95 | 4,17 ms |
+| Do envio à conclusão observada no BullMQ, p95 | 5.526,48 ms |
+| Backlog máximo na fila de entrada | 2.020 |
+| Idade máxima amostrada do job em espera mais antigo | 10.094 ms |
+
+Para reproduzir em um projeto Compose isolado, configure `INGEST_RATE_LIMIT_PER_MINUTE=50000`, suba o perfil `app` e rode `BENCH_EVENTS=24000 BENCH_TARGET_RPS=200 BENCH_CONCURRENCY=25 npm run benchmark`. Durante o envio, pause o serviço `worker` com `docker compose --profile app pause worker` e retome com `docker compose --profile app unpause worker` após dez segundos. A fila `order-events` acumulou os eventos de saída neste ensaio, que usa pedidos sintéticos.

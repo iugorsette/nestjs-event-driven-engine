@@ -11,7 +11,12 @@ const { Pool } = require('pg');
 
 const {
   EVENT_QUEUE_NAME,
+  ORDER_EVENTS_QUEUE_NAME,
+  ORDER_PROJECTED_EVENT_TYPE,
 } = require('../dist/events/queue/event-queue.constants');
+const {
+  PostgresEventStore,
+} = require('../dist/persistence/postgres-event-store');
 const exec = promisify(execFile);
 const database = 'hteda_drill';
 const restoredDatabase = 'hteda_restored';
@@ -105,15 +110,23 @@ function newOrder() {
 }
 
 async function snapshot(pool) {
-  const [orders, receipts] = await Promise.all([
+  const [orders, receipts, outgoing] = await Promise.all([
     pool.query(
       'select order_id, event_id, total_cents, occurred_at from order_projection order by event_id',
     ),
     pool.query(
       'select event_id, fingerprint, event_type, processed_at::text from processed_events order by event_id',
     ),
+    pool.query(
+      `select source_event_id, event, created_at::text, published_at::text
+       from event_outbox order by source_event_id`,
+    ),
   ]);
-  return { orders: orders.rows, receipts: receipts.rows };
+  return {
+    orders: orders.rows,
+    receipts: receipts.rows,
+    outgoing: outgoing.rows,
+  };
 }
 
 function assertPersisted(state, events) {
@@ -133,11 +146,27 @@ function assertPersisted(state, events) {
     state.receipts.map((receipt) => [receipt.event_id, receipt.event_type]),
     expected.map((event) => [event.eventId, event.eventType]),
   );
+  assert.deepEqual(
+    state.outgoing.map(({ source_event_id, event }) => [
+      source_event_id,
+      event.eventType,
+      event.payload,
+    ]),
+    expected.map((event) => [
+      event.eventId,
+      ORDER_PROJECTED_EVENT_TYPE,
+      {
+        ...event.payload,
+        sourceEventId: event.eventId,
+      },
+    ]),
+  );
 }
 
 async function main() {
   const workspace = await mkdtemp(join(tmpdir(), 'hteda-recovery-'));
   let queue;
+  let outgoingQueue;
   let result;
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', interrupt);
@@ -218,9 +247,9 @@ async function main() {
       () => /drill\.api=(http:\/\/127\.0\.0\.1:\d+)/.exec(api.output)?.[1],
     );
     const initialWorker = launch(workspace, env, workerFile);
-    queue = new Queue(EVENT_QUEUE_NAME, {
-      connection: { host: '127.0.0.1', port: redis.port },
-    });
+    const connection = { host: '127.0.0.1', port: redis.port };
+    queue = new Queue(EVENT_QUEUE_NAME, { connection });
+    outgoingQueue = new Queue(ORDER_EVENTS_QUEUE_NAME, { connection });
     const original = new Pool({
       connectionString: env.DATABASE_URL,
       connectionTimeoutMillis: 3_000,
@@ -265,6 +294,10 @@ async function main() {
     const warmup = newOrder();
     await post(warmup);
     await waitForJobs([warmup], 'completed');
+    await waitFor(
+      'warmup outbox publication',
+      async () => (await snapshot(original)).outgoing[0]?.published_at,
+    );
     const interrupted = Array.from({ length: interruptedJobs }, newOrder);
     const lock = await original.connect();
     let crashedAt;
@@ -310,9 +343,28 @@ async function main() {
     for (const event of interrupted) {
       assert.equal((await queue.getJob(event.eventId)).attemptsStarted, 2);
     }
-    const baseline = await snapshot(original);
-    assertPersisted(baseline, events);
+    await waitFor('outbox publication for all recovered jobs', async () => {
+      const { outgoing } = await snapshot(original);
+      return (
+        outgoing.length === events.length &&
+        outgoing.every((row) => row.published_at)
+      );
+    });
     await stop(worker);
+
+    // Commit one more order with the publisher offline to back up a pending event.
+    const pending = newOrder();
+    await new PostgresEventStore(original).process(pending);
+    const baseline = await snapshot(original);
+    assertPersisted(baseline, [...events, pending]);
+    const pendingRecord = baseline.outgoing.find(
+      (row) => row.source_event_id === pending.eventId,
+    );
+    assert.equal(pendingRecord.published_at, null);
+    assert.equal(
+      await outgoingQueue.getJob(pendingRecord.event.eventId),
+      undefined,
+    );
 
     const dumpStarted = performance.now();
     await docker(
@@ -372,7 +424,30 @@ async function main() {
     await (await queue.getJob(warmup.eventId)).remove();
     await post(warmup);
     await waitForJobs([warmup], 'completed');
-    assert.deepEqual(await snapshot(restored), baseline);
+    const afterReplay = await waitFor(
+      'restored outbox publication',
+      async () => {
+        const state = await snapshot(restored);
+        return state.outgoing.every((row) => row.published_at)
+          ? state
+          : undefined;
+      },
+    );
+    const restoredPublication = afterReplay.outgoing.find(
+      (row) => row.source_event_id === pending.eventId,
+    );
+    assert.deepEqual(
+      (await outgoingQueue.getJob(pendingRecord.event.eventId))?.data,
+      pendingRecord.event,
+    );
+    assert.deepEqual(afterReplay, {
+      ...baseline,
+      outgoing: baseline.outgoing.map((row) =>
+        row === pendingRecord
+          ? { ...row, published_at: restoredPublication.published_at }
+          : row,
+      ),
+    });
     assert.deepEqual(await snapshot(original), baseline);
     await stop(restoredWorker);
     result = {
@@ -381,6 +456,8 @@ async function main() {
       acceptedWhileWorkerOffline: 1,
       persistedOrders: baseline.orders.length,
       persistedReceipts: baseline.receipts.length,
+      restoredOutboxRecords: baseline.outgoing.length,
+      pendingOutboxPublishedAfterRestore: true,
       workerRecoveryMs: recoveryMs,
       postgresDumpMs: dumpMs,
       postgresArchiveBytes: archiveBytes,
@@ -398,6 +475,7 @@ async function main() {
       ...apps.map((app) => stop(app)),
       ...pools.map((pool) => pool.end()),
       queue?.close(),
+      outgoingQueue?.close(),
     ]);
     cleanup.push(
       ...(await Promise.allSettled(
