@@ -2,6 +2,26 @@
 
 A API e os workers podem ser coletados separadamente pelo Prometheus. Logs JSON usam o `requestId` gerado na entrada para correlacionar o primeiro aceite com as tentativas de processamento.
 
+## Como acompanhar a aplicação
+
+1. Inicie a aplicação e [habilite a coleta local](#alertas-locais). Abra [Targets](http://127.0.0.1:9090/targets) e confira se `hteda-api` e `hteda-worker` estão **UP**.
+2. Em [Query](http://127.0.0.1:9090/query), cole uma das consultas abaixo e clique em **Execute**. Use **Table** para ver um valor em um instante e **Graph** para ver o que mudou ao longo do tempo. Para uma demonstração recente, comece com os últimos **15 minutos**. Se o horário estiver fixado, use o **×** ao lado da data para voltar ao presente.
+3. [Envie um pedido de teste](../../README.md#enviar-e-consultar-um-pedido) e aguarde a próxima coleta, que ocorre a cada 15 segundos. Compare o total de pedidos gravados com o estado da fila.
+
+| Quero ver | Consulta PromQL | Como ler |
+| --- | --- | --- |
+| Pedidos esperando na fila de entrada | `hteda_queue_jobs{state="waiting"}` | Se o valor sobe e permanece alto, os jobs estão se acumulando. |
+| Pedidos gravados desde que o worker iniciou | `sum(hteda_order_enqueue_to_commit_seconds_count)` | O contador sobe a cada nova projeção e volta a zero quando o worker reinicia. |
+| Estados da fila de entrada | `hteda_queue_jobs{state=~"waiting\|active\|failed"}` | `waiting` está em espera, `active` está em processamento e `failed` ficou retido após falha final. |
+
+### Um pico real na fila
+
+No teste local, a API aceitou **25 pedidos fictícios** enquanto o worker ficou pausado por 32 segundos. O primeiro gráfico mostra os jobs esperando subirem de **0 para 25** e voltarem a **0**. O segundo mostra o total gravado subir de **12 para 37** quando o worker retoma. A interrupção na linha do segundo gráfico corresponde ao período em que o Prometheus ficou sem amostras do worker pausado.
+
+![Captura do Prometheus com dois gráficos. A fila sobe de zero para 25 e volta a zero. O total gravado sobe de 12 para 37 após a pausa.](../images/prometheus-pico-fila.png)
+
+A fila é medida no instante da coleta. Se um pedido entra e sai entre duas coletas, `waiting` pode continuar em zero enquanto o total gravado sobe. Para reproduzir o acúmulo em uma stack de teste, inicie a API e o Prometheus, deixe o worker parado e rode `BENCH_EVENTS=25 BENCH_DRAIN_TIMEOUT_MS=120000 npm run benchmark`. Assim que aparecer o pico, inicie o worker em outro terminal para drenar a fila. [Configuração do benchmark](../benchmark.md#reproduzir)
+
 ## O que está disponível
 
 - Logs JSON por linha em stdout.
@@ -69,15 +89,29 @@ max(hteda_queue_oldest_waiting_age_seconds)
 
 ## Alertas locais
 
-O arquivo [prometheus.yml](../../ops/prometheus/prometheus.yml) coleta a API em `127.0.0.1:3000` e o worker em `127.0.0.1:9464`. Use o mesmo token nos dois processos e no arquivo local de credenciais ignorado pelo Git.
+O arquivo de configuração coleta a API em `127.0.0.1:3000` e o worker em `127.0.0.1:9464`. Suba Redis e Postgres com `docker compose up -d --wait redis postgres`, faça o build e aplique as migrações conforme o README. Neste modo, inicie a API e o worker no host. Use o mesmo token nos dois processos e no arquivo local de credenciais ignorado pelo Git. [prometheus.yml](../../ops/prometheus/prometheus.yml) · [Como executar localmente](../../README.md#executar-localmente)
 
 ```bash
 export METRICS_BEARER_TOKEN="$(openssl rand -hex 32)"
 export WORKER_METRICS_PORT=9464
 (umask 077; printf '%s' "$METRICS_BEARER_TOKEN" > ops/prometheus/.metrics-token)
+
+npm run start:dev &
+npm run start:worker:dev &
 ```
 
-Inicie a API e o worker com essas variáveis. Em outro terminal, execute o Prometheus no mesmo host:
+No Linux, suba o coletor com Docker:
+
+```bash
+docker run --rm --network host --user "$(id -u):$(id -g)" \
+  -v "$PWD/ops/prometheus:/etc/prometheus:ro" \
+  prom/prometheus:v3.16.0 \
+  --config.file=/etc/prometheus/prometheus.yml \
+  --storage.tsdb.path=/tmp/prometheus \
+  --web.listen-address=127.0.0.1:9090
+```
+
+Se já tiver o binário `prometheus` instalado, execute-o no mesmo host:
 
 ```bash
 prometheus --config.file=ops/prometheus/prometheus.yml \

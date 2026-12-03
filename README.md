@@ -81,6 +81,10 @@ curl -i -H "Authorization: Bearer $INGEST_API_KEY" \
 
 Após o processamento, a resposta é `200 OK` com `orderId`, `eventId`, `totalCents` e `occurredAt`. Se receber `404` enquanto o evento aguarda processamento, tente a consulta novamente.
 
+## Acompanhar a aplicação
+
+O Prometheus mostra quantos pedidos estão na fila de entrada e quantos já foram gravados pelo worker. O guia local inclui as consultas e uma captura do teste em que **25 pedidos se acumularam e a fila voltou a zero**. [Como acompanhar no Prometheus](docs/features/observability.md#como-acompanhar-a-aplicação)
+
 ## Testes e recuperação
 
 - `npm test` executa a suíte padrão. `npm run test:redis` testa a integração com Redis.
