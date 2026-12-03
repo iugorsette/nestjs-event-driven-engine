@@ -4,6 +4,6 @@ import { PostgresPool } from './postgres-pool';
 
 @Module({
   providers: [PostgresPool, PostgresEventStore],
-  exports: [PostgresEventStore],
+  exports: [PostgresEventStore, PostgresPool],
 })
 export class PostgresModule {}

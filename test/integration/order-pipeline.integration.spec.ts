@@ -22,6 +22,7 @@ import { IngestEventDto } from '../../src/events/dto/ingest-event.dto';
 import { fingerprintEvent } from '../../src/events/event-fingerprint';
 import {
   EVENT_QUEUE_NAME,
+  ORDER_EVENTS_QUEUE_NAME,
   PROCESS_EVENT_JOB_NAME,
 } from '../../src/events/queue/event-queue.constants';
 import { RequestContext } from '../../src/observability/request-context';
@@ -40,6 +41,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   let worker: INestApplicationContext | undefined;
   let pool: PostgresPool | undefined;
   let queue: Queue | undefined;
+  let outgoingQueue: Queue<IngestEventDto> | undefined;
   let baseUrl: string;
   let workerMetricsUrl: string;
   const spanExporter = new InMemorySpanExporter();
@@ -73,6 +75,7 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     worker = await NestFactory.createApplicationContext(EventsWorkerModule, {
       logger: false,
     });
+    outgoingQueue = worker.get(getQueueToken(ORDER_EVENTS_QUEUE_NAME));
     const workerPort = await worker.get(WorkerMetricsEndpoint).listen({
       host: '127.0.0.1',
       port: 0,
@@ -105,6 +108,22 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
   after(async () => {
     try {
       await worker?.close();
+      const outbox = await pool?.query<{ event_id: string }>(
+        'delete from event_outbox where source_event_id = any($1::text[]) returning event_id',
+        [eventIds],
+      );
+      if (queue && outbox) {
+        const cleanupQueue = new Queue(ORDER_EVENTS_QUEUE_NAME, {
+          connection: queue.opts.connection,
+        });
+        try {
+          for (const row of outbox.rows) {
+            await (await cleanupQueue.getJob(row.event_id))?.remove();
+          }
+        } finally {
+          await cleanupQueue.close();
+        }
+      }
       for (const eventId of eventIds) {
         await (await queue?.getJob(eventId))?.remove();
       }
@@ -238,10 +257,15 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
     const durableState = await pool?.query(
       `select
         (select count(*)::int from processed_events where event_id = $1) as receipts,
-        (select count(*)::int from order_projection where event_id = $1) as orders`,
+        (select count(*)::int from order_projection where event_id = $1) as orders,
+        (select count(*)::int from event_outbox where source_event_id = $1) as outgoing`,
       [event.eventId],
     );
-    assert.deepEqual(durableState?.rows[0], { receipts: 1, orders: 1 });
+    assert.deepEqual(durableState?.rows[0], {
+      receipts: 1,
+      orders: 1,
+      outgoing: 1,
+    });
 
     const scrape = await fetch(`${baseUrl}/metrics`, {
       headers: { authorization: `Bearer ${metricsToken}` },
@@ -262,7 +286,8 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       1,
     );
     const rolledBack = await pool?.query(
-      'select 1 from processed_events where event_id = $1',
+      `select 1 from processed_events where event_id = $1
+       union all select 1 from event_outbox where source_event_id = $1`,
       [conflictingOrder.eventId],
     );
     assert.equal(rolledBack?.rowCount, 0);
@@ -399,5 +424,65 @@ describe('order projection with the real API, BullMQ worker and Postgres', () =>
       [event.eventId],
     );
     assert.deepEqual(stored?.rows, [{ total_cents: '4200' }]);
+  });
+
+  it('retries outgoing publication with the same ID after broker errors', async () => {
+    assert.ok(outgoingQueue);
+    assert.ok(pool);
+    const source = orderEvent();
+    const attempts: string[] = [];
+    const add = outgoingQueue.add.bind(outgoingQueue);
+    outgoingQueue.add = async (name, event, options) => {
+      if (event.payload.sourceEventId !== source.eventId) {
+        return add(name, event, options);
+      }
+      attempts.push(event.eventId);
+      if (attempts.length === 1) throw new Error('Broker unavailable.');
+      const job = await add(name, event, options);
+      if (attempts.length === 2) throw new Error('Broker acknowledgement lost.');
+      return job;
+    };
+
+    try {
+      assert.equal((await post(source)).status, 202);
+      await waitForJob(source.eventId, 'completed');
+      const pending = await pool.query<{
+        event_id: string;
+        published_at: Date | null;
+      }>(
+        'select event_id, published_at from event_outbox where source_event_id = $1',
+        [source.eventId],
+      );
+      const record = pending.rows[0];
+      assert.ok(record);
+      assert.equal(record.published_at, null);
+      assert.equal(await outgoingQueue.getJob(record.event_id), undefined);
+
+      const deadline = Date.now() + 16_000;
+      let publishedAt: Date | null = null;
+      while (!publishedAt && Date.now() < deadline) {
+        const published = await pool.query<{ published_at: Date | null }>(
+          'select published_at from event_outbox where event_id = $1',
+          [record.event_id],
+        );
+        publishedAt = published.rows[0].published_at;
+        if (!publishedAt) await delay(100);
+      }
+
+      assert.ok(publishedAt);
+      assert.deepEqual(attempts, Array(3).fill(record.event_id));
+      const outgoing = await outgoingQueue.getJob(record.event_id);
+      assert.ok(outgoing);
+      assert.equal(outgoing.name, 'order.projected');
+      assert.equal(outgoing.data.eventId, record.event_id);
+      assert.equal(outgoing.data.eventType, 'order.projected');
+      assert.equal(outgoing.data.schemaVersion, 1);
+      assert.deepEqual(outgoing.data.payload, {
+        ...source.payload,
+        sourceEventId: source.eventId,
+      });
+    } finally {
+      outgoingQueue.add = add;
+    }
   });
 });

@@ -18,6 +18,7 @@ flowchart LR
 
 - **Aceitação assíncrona.** `POST /events` retorna `202 Accepted` após a confirmação da fila. A gravação do pedido acontece no worker.
 - **Processamento idempotente.** O worker grava o pedido e o recibo do evento na mesma transação. Se o mesmo evento for reentregue após o commit, o recibo permite reconhecer o processamento anterior sem duplicar o efeito.
+- **Transactional Outbox.** A mesma transação registra `order.projected`. O publicador envia o evento à fila `order-events` após o commit e repete o envio em caso de falha. [Persistência](docs/features/persistence.md#transactional-outbox)
 
 A API usa autenticação Bearer e rate limiting distribuído. A operação inclui reenvio de jobs falhos, logs correlacionados, métricas e alertas Prometheus e tracing opcional com OpenTelemetry. [Arquitetura e decisões técnicas](docs/architecture.md) · [Observabilidade](docs/features/observability.md)
 

@@ -7,7 +7,7 @@
 | Base HTTP | NestJS, validação de ambiente e DTO, limite de corpo de 256 KiB, Helmet, HPP, CORS configurável e probes separados |
 | Ingestão e proteção | `POST /events` versionado, autenticação Bearer com rotação, rate limiting distribuído em Redis, CIDRs de proxy configuráveis, deduplicação e resposta `202` após confirmação da fila |
 | Fila e workers | Processos separados, concorrência configurável, retries com jitter, encerramento gracioso, retenção de concluídos por 7 dias e falhos por 30 dias, expurgo e redrive auditável |
-| Persistência | Projeção `order.created` v1 e recibo de idempotência na mesma transação Postgres, migração e leitura autenticada |
+| Persistência | Projeção de `order.created` v1, recibo de idempotência e outbox na mesma transação Postgres. Publicação de `order.projected` v1 e leitura autenticada |
 | Observabilidade | Logs com `requestId` e `traceId` quando há contexto, métricas da API, fila e workers, latência até o commit, alertas Prometheus e exportação OpenTelemetry opcional |
 | Validação | CI com lint, build, suítes HTTP, Redis e Postgres e validação de regras Prometheus. Benchmark e ensaio de recuperação reproduzíveis localmente |
 
@@ -24,6 +24,6 @@ A estratégia de AWS e GCP já está documentada como proposta. As decisões de 
 ## Extensões condicionais
 
 - Avaliar identidade e quotas por produtor se a API precisar isolar clientes.
-- Avaliar outbox quando uma transação do worker precisar publicar outro evento e cancelamento cooperativo quando houver handlers com efeitos externos.
+- Avaliar cancelamento cooperativo quando houver handlers com efeitos externos.
 - Avaliar NestJS Observe se houver necessidade de um backend adicional para o tracing já exportado por OpenTelemetry.
 - Traduzir a documentação principal para inglês e manter a versão em português brasileiro se a publicação exigir os dois idiomas.

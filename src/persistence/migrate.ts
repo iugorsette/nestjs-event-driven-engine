@@ -4,22 +4,24 @@ import { join } from 'node:path';
 import { PostgresPool } from './postgres-pool';
 
 export async function migrate(pool: PostgresPool): Promise<void> {
-  const file = '001_order_projection.sql';
-  const path = join(__dirname, 'migrations', file);
-  const sql = await readFile(path, 'utf8').catch(
-    (error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return readFile(
-        join(process.cwd(), 'src', 'persistence', 'migrations', file),
-        'utf8',
-      );
-    },
+  const migrations = await Promise.all(
+    ['001_order_projection.sql', '002_transactional_outbox.sql'].map((file) =>
+      readFile(join(__dirname, 'migrations', file), 'utf8').catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+          return readFile(
+            join(process.cwd(), 'src', 'persistence', 'migrations', file),
+            'utf8',
+          );
+        },
+      ),
+    ),
   );
   const client = await pool.connect();
   try {
     await client.query('begin');
     await client.query('select pg_advisory_xact_lock(483191, 1)');
-    await client.query(sql);
+    for (const sql of migrations) await client.query(sql);
     await client.query('commit');
   } catch (error) {
     await client.query('rollback');
