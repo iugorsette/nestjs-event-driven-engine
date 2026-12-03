@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
 import {
   EventProcessorPort,
   EventProcessingResult,
@@ -6,6 +7,7 @@ import {
 } from '../events/application/event-processor.port';
 import { IngestEventDto } from '../events/dto/ingest-event.dto';
 import { fingerprintEvent } from '../events/event-fingerprint';
+import { ORDER_PROJECTED_EVENT_TYPE } from '../events/queue/event-queue.constants';
 import { PostgresPool } from './postgres-pool';
 
 export const ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -68,6 +70,18 @@ export class PostgresEventStore implements EventProcessorPort {
         if (projection.rowCount === 0) {
           throw new PermanentEventError('Order ID already exists.');
         }
+        const projected: IngestEventDto = {
+          eventId: randomUUID(),
+          eventType: ORDER_PROJECTED_EVENT_TYPE,
+          schemaVersion: 1,
+          occurredAt: new Date().toISOString(),
+          payload: { ...order, sourceEventId: event.eventId },
+        };
+        await client.query(
+          `insert into event_outbox (event_id, source_event_id, event)
+           values ($1, $2, $3)`,
+          [projected.eventId, event.eventId, projected],
+        );
       }
       await client.query('commit');
       return { effectPersisted: receipt.rowCount === 1 && order !== undefined };

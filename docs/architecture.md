@@ -30,13 +30,15 @@ flowchart LR
   Admission[Use case de admissão] --> Queue[BullMQ / Redis AOF]
   Queue --> Worker[Worker NestJS standalone]
   Worker --> Handler[Processador de eventos]
-  Handler --> Database[Postgres: recibo e projeção]
+  Handler --> Database[Postgres: recibo, projeção e outbox]
+  Database --> Publisher[Publicador da outbox]
+  Publisher --> OrderEvents[BullMQ: order-events]
   Gateway[API NestJS] -. registra produtor da fila .-> Queue
   Gateway -. logs .-> Obs[Observabilidade]
   Worker -. logs .-> Obs
 ```
 
-O consumidor limita a concorrência, revalida os jobs e grava o recibo de idempotência e a projeção de pedidos na mesma transação. O `202 Accepted` indica confirmação da fila. A configuração local usa AOF com `appendfsync everysec`, que admite perda de até cerca de um segundo em falha abrupta típica.
+O consumidor limita a concorrência, revalida os jobs e grava o recibo de idempotência, a projeção do pedido e o registro da outbox na mesma transação. O publicador envia `order.projected` após o commit. O `202 Accepted` indica confirmação da fila de entrada. A configuração local usa AOF com `appendfsync everysec`, que admite perda de até cerca de um segundo em falha abrupta típica. [Transactional Outbox](features/persistence.md#transactional-outbox)
 
 O processo do worker inicia com `npm run start:worker:dev` e pode ser escalado separadamente da API. `WORKER_CONCURRENCY` limita jobs ativos por processo. Com várias réplicas, a concorrência agregada e a pressão no Redis e no Postgres crescem. O [benchmark local](benchmark.md) compara duas configurações de concorrência.
 
