@@ -10,6 +10,7 @@ Esta documentação explica o que o sistema faz hoje, por que as decisões foram
 - [Testes](testing.md): comandos disponíveis e o comportamento coberto pela suíte.
 - [Benchmark](benchmark.md): execução reproduzível com resultados de admissão e processamento.
 - [Recuperação](recovery.md): queda do worker, recuperação de jobs e restauração verificada.
+- [Demonstrações locais](demonstracoes.md) com exemplos de terminal para Outbox, idempotência, redrive e recuperação.
 - [Roadmap](roadmap.md): implementação validada e lacunas para produção.
 - [Features](features/README.md): documentação funcional das capacidades atuais e planejadas.
 

@@ -85,6 +85,8 @@ Após o processamento, a resposta é `200 OK` com `orderId`, `eventId`, `totalCe
 
 O Prometheus mostra quantos pedidos estão na fila de entrada e quantos já foram gravados pelo worker. O guia local inclui as consultas e uma captura do teste em que **25 pedidos se acumularam e a fila voltou a zero**. [Como acompanhar no Prometheus](docs/features/observability.md#como-acompanhar-a-aplicação)
 
+As demonstrações de terminal mostram o que acontece na Outbox, como a idempotência protege um pedido, como reenviar um job falho e o que é preservado após restaurar o Postgres. [Demonstrações locais](docs/demonstracoes.md)
+
 ## Testes e recuperação
 
 - `npm test` executa a suíte padrão. `npm run test:redis` testa a integração com Redis.
