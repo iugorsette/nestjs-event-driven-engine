@@ -86,6 +86,13 @@ Cada requisição recebe um UUID gerado pelo servidor, retornado em `x-request-i
 
 O logger escreve um objeto JSON por linha, adequado à coleta por stdout em containers. Eventos HTTP registram método, status e duração, sem URL, query string, headers ou corpo, reduzindo a chance de gravar tokens e dados pessoais por acidente.
 
+### Observabilidade em um único ambiente
+
+A API e o worker executam em processos separados dentro do mesmo ambiente local. O Prometheus coleta métricas dos dois processos. Os logs JSON podem ser correlacionados por `requestId` e, quando há contexto de tracing, por `traceId`. O OpenTelemetry instrumenta o fluxo HTTP → BullMQ → worker e permite exportar traces via OTLP/HTTP para um destino configurável. [Guia de observabilidade](features/observability.md)
+
+- **Backends centralizados com retenção por ambiente.** Foram considerados Grafana Tempo para traces, Loki para logs e Mimir para métricas. A adoção foi adiada porque o projeto opera em um único ambiente local, onde as ferramentas atuais atendem às investigações e aos testes. Vale rever a decisão quando for necessário consultar telemetria de vários ambientes em um só lugar ou aplicar prazos de retenção diferentes entre eles.
+- **Coletores regionais.** Foram considerados Grafana Alloy para processar e encaminhar telemetria perto da origem e Prometheus Federation para coletar séries selecionadas de instâncias regionais. O projeto opera no Docker local, sem tráfego de telemetria entre regiões. Vale rever a decisão se houver implantação em várias regiões e volume que justifique filtrar ou agregar dados antes de enviá-los a um destino central.
+
 ### API desacoplada do transporte de eventos
 
 Controller e aplicação dependem de uma abstração de admissão; a API não conhece detalhes internos do BullMQ. Isso permite testar regras sem Redis e trocar infraestrutura sem alterar o contrato HTTP.

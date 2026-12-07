@@ -2,6 +2,8 @@
 
 A API e os workers podem ser coletados separadamente pelo Prometheus. Logs JSON usam o `requestId` gerado na entrada para correlacionar o primeiro aceite com as tentativas de processamento.
 
+As alternativas de retenção centralizada e coleta regional estão registradas nas [decisões de arquitetura](../architecture.md#observabilidade-em-um-único-ambiente).
+
 ## Como acompanhar a aplicação
 
 1. Inicie a aplicação e [habilite a coleta local](#alertas-locais). Abra [Targets](http://127.0.0.1:9090/targets) e confira se `hteda-api` e `hteda-worker` estão **UP**.
